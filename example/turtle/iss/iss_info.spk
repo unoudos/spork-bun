@@ -1,0 +1,15 @@
+# iss_info.spk
+
+async def get_iss_pos() {
+    bun {
+        const r = await fetch("http://api.open-notify.org/iss-now.json");
+        const d = await r.json();
+        const result = `${d.iss_position.latitude},${d.iss_position.longitude}`;
+        console.log("[ISS]", result);
+        return result;
+    }
+}
+
+if __main__ {
+    await get_iss_pos()
+}

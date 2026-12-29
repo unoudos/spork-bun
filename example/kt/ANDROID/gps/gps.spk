@@ -1,0 +1,89 @@
+#@kt
+# @title "GPS"
+# @windowW 420
+# @windowH 780
+
+import "gui"
+
+app "GPS Spork" {
+  page Inicio "/" {
+
+    html {
+      <div style="padding:20px;background:#1b1b1f;color:#eee;font-family:Arial,sans-serif;min-height:100vh;box-sizing:border-box;">
+        <h2 id="estado" style="margin:0 0 14px;">📍 Pulsa «Empezar»</h2>
+
+        <div style="display:flex;gap:10px;margin-bottom:16px;">
+          <button id="btn-una"    style="flex:1;padding:12px;border:0;border-radius:8px;background:#3b82f6;color:#fff;font-size:15px;">Una vez</button>
+          <button id="btn-seguir" style="flex:1;padding:12px;border:0;border-radius:8px;background:#22c55e;color:#fff;font-size:15px;">Empezar</button>
+        </div>
+
+        <table style="width:100%;border-collapse:collapse;font-size:15px;">
+          <tr><td style="color:#9aa">Latitud</td>   <td id="lat" style="text-align:right">—</td></tr>
+          <tr><td style="color:#9aa">Longitud</td>  <td id="lon" style="text-align:right">—</td></tr>
+          <tr><td style="color:#9aa">Precisión</td> <td id="acc" style="text-align:right">—</td></tr>
+          <tr><td style="color:#9aa">Altitud</td>   <td id="alt" style="text-align:right">—</td></tr>
+          <tr><td style="color:#9aa">Velocidad</td> <td id="vel" style="text-align:right">—</td></tr>
+          <tr><td style="color:#9aa">Rumbo</td>     <td id="rum" style="text-align:right">—</td></tr>
+          <tr><td style="color:#9aa">Lecturas</td>  <td id="num" style="text-align:right">0</td></tr>
+        </table>
+
+        <p style="margin:14px 0 6px;"><a id="mapa" href="#" target="_blank" style="color:#7cb7ff;">Abrir en OpenStreetMap</a></p>
+        <pre id="log" style="margin-top:10px;font-size:11px;color:#aaa;background:#111;padding:10px;border-radius:6px;white-space:pre-wrap;word-break:break-all;"></pre>
+      </div>
+    }
+
+    ts {
+      const $ = (id: string) => document.getElementById(id) as HTMLElement;
+      const log = (m: string) => { $("log").textContent += new Date().toISOString().slice(11, 23) + "  " + m + "\n"; };
+      const fmt = (v: number | null, dec: number, unit: string) => v == null ? "—" : v.toFixed(dec) + " " + unit;
+
+      let watchId: number | null = null;
+      let lecturas = 0;
+
+      function mostrar(p: GeolocationPosition) {
+        const c = p.coords;
+        lecturas++;
+        $("estado").textContent = "✔ Posición recibida";
+        $("lat").textContent = c.latitude.toFixed(6);
+        $("lon").textContent = c.longitude.toFixed(6);
+        $("acc").textContent = fmt(c.accuracy, 0, "m");
+        $("alt").textContent = fmt(c.altitude, 0, "m");
+        $("vel").textContent = c.speed == null ? "—" : (c.speed * 3.6).toFixed(1) + " km/h";
+        $("rum").textContent = fmt(c.heading, 0, "°");
+        $("num").textContent = String(lecturas);
+        ($("mapa") as HTMLAnchorElement).href = "https://www.openstreetmap.org/?mlat=" + c.latitude + "&mlon=" + c.longitude + "#map=17/" + c.latitude + "/" + c.longitude;
+        log("lat=" + c.latitude.toFixed(5) + " lon=" + c.longitude.toFixed(5) + " ±" + Math.round(c.accuracy) + "m");
+      }
+
+      function fallo(e: GeolocationPositionError) {
+        const motivo = e.code === 1 ? "permiso denegado" : e.code === 2 ? "posición no disponible" : e.code === 3 ? "tiempo agotado" : "error";
+        $("estado").textContent = "❌ " + motivo;
+        log("ERROR " + e.code + " — " + e.message);
+      }
+
+      log("navigator.geolocation = " + typeof navigator.geolocation);
+      if (!navigator.geolocation) {
+        $("estado").textContent = "❌ geolocalización no disponible";
+      }
+
+      $("btn-una").onclick = () => {
+        $("estado").textContent = "Buscando posición…";
+        navigator.geolocation.getCurrentPosition(mostrar, fallo, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+      };
+
+      $("btn-seguir").onclick = () => {
+        if (watchId !== null) {
+          navigator.geolocation.clearWatch(watchId);
+          watchId = null;
+          $("btn-seguir").textContent = "Empezar";
+          $("estado").textContent = "⏸ Seguimiento detenido";
+          return;
+        }
+        $("estado").textContent = "Buscando posición…";
+        $("btn-seguir").textContent = "Parar";
+        watchId = navigator.geolocation.watchPosition(mostrar, fallo, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+      };
+    }
+
+  }
+}

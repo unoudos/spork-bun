@@ -1,0 +1,71 @@
+import "web"
+# @title "Pronóstico del Tiempo - Málaga"
+# @color "#B3E5FC"
+# @fcolor "#fff"
+
+app "Málaga Clima" {
+  page Home "/" {
+    state {
+      ciudad     = ""
+      fecha      = ""
+      temp       = ""
+      pronostico = "Cargando datos del tiempo..."
+      max_temp   = ""
+      min_temp   = ""
+      humedad    = ""
+      viento     = ""
+      dviento    = ""
+      img_dia    = ""
+      img_hora   = ""
+      img_luna   = ""
+    }
+
+    # El navegador no puede pedir el XML directo (CORS): lo descarga el backend Bun
+    # y aquí se extraen los datos con las funciones XML del prelude.
+    state_load {
+      xml = await $backend.cargar_xml()
+      loc = xml_section(xml, "localidad")
+      d   = xml_section(xml, "dia")
+      h   = xml_section(xml, "hora")
+
+      ciudad     = xml_tag(loc, "nombre")
+      fecha      = xml_tag(d, "fecha_larga")
+      temp       = xml_tag(h, "temperatura")
+      pronostico = xml_tag(d, "texto")
+      max_temp   = xml_tag(d, "temp_maxima")
+      min_temp   = xml_tag(d, "temp_minima")
+      humedad    = xml_tag(h, "humedad")
+      viento     = xml_tag(h, "viento")
+      dviento    = xml_tag(h, "dir_viento")
+      img_dia    = gsub(xml_tag(d, "icono"), "http://", "https://")
+      img_hora   = gsub(xml_tag(h, "icono"), "http://", "https://")
+      img_luna   = gsub(xml_tag(d, "ico_fase_luna"), "http://", "https://")
+    }
+
+    h1 "Visual Spork ⚡"
+
+    card {
+      h2 "#{ciudad}"
+      text "#{fecha}"
+      h1 "#{temp}°C"
+      text "#{pronostico}"
+      text "↑ #{max_temp}°C   ↓ #{min_temp}°C"
+      text "💧 Humedad: #{humedad}%"
+      text "💨 Viento: #{viento} km/h - #{dviento}"
+
+      row {
+        img { src: "#{img_dia}", style: "width:50px;height:50px" }
+        img { src: "#{img_hora}", style: "width:50px;height:50px" }
+        img { src: "#{img_luna}", style: "width:50px;height:50px" }
+      }
+    }
+  }
+}
+
+bun {
+  export async function cargar_xml() {
+    const res = await fetch("https://xml.tutiempo.net/xml/3589.xml")
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await res.text()
+  }
+}

@@ -1,0 +1,158 @@
+#@cc
+# test/test_prelude_pipeline.spk
+# Pruebas de las funciones de pipeline del prelude
+# Ejecutar: spork run test/test_prelude_pipeline.spk
+
+ok  = 0
+err = 0
+
+# Sin genéricos ni tipo dinámico, check compara valores ya serializados:
+# cada llamada pasa check(nombre, to_json(obtenido), to_json(esperado)).
+def check(nombre: string, so: string, se: string) {
+  if so == se {
+    print("  ✔ " + nombre)
+    ok = ok + 1
+  } else {
+    print("  ✘ " + nombre)
+    print("      esperado: " + se)
+    print("      obtenido: " + so)
+    err = err + 1
+  }
+}
+
+def check_cerca(nombre, obtenido, esperado) {
+  diff = obtenido - esperado
+  if diff < 0 { diff = diff * -1 }
+  if diff < 0.001 {
+    print("  ✔ " + nombre)
+    ok = ok + 1
+  } else {
+    print("  ✘ " + nombre)
+    print("      esperado: " + str(esperado))
+    print("      obtenido: " + str(obtenido))
+    err = err + 1
+  }
+}
+
+nums = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5]
+
+struct Persona {
+  nombre: string
+  edad: int
+}
+
+p1 = Persona("Ana", 30)
+p2 = Persona("Luis", 25)
+p3 = Persona("Eva", 35)
+personas = [p1, p2, p3]
+
+print("")
+print("── Funciones existentes ─────────────────────────────────────────")
+
+check("map", to_json(nums | map -> { _ * 2 }), to_json([6,2,8,2,10,18,4,12,10,6,10]))
+check("filter", to_json(nums | filter -> { _ > 4 }), to_json([5,9,6,5,5]))
+check("sort", to_json([3,1,2] | sort), to_json([1,2,3]))
+check("sort_by", to_json(personas | sort_by -> { _.edad } | map -> { _.nombre }), to_json(["Luis","Ana","Eva"]))
+check("uniq", to_json([1,2,2,3,3,3] | uniq), to_json([1,2,3]))
+check("reverse_a", to_json([1,2,3] | reverse_a), to_json([3,2,1]))
+check("flatten", to_json([[1,2],[3,4,5]] | flatten), to_json([1,2,3,4,5]))
+check("compact", to_json([1,null,2,null,3] | compact), to_json([1,2,3]))
+check("take", to_json(nums | take(3)), to_json([3,1,4]))
+check("drop", to_json(nums | drop(8)), to_json([5,3,5]))
+check("first", to_json(nums | first), to_json(3))
+check("last", to_json(nums | last), to_json(5))
+check("sum", to_json([1,2,3,4,5] | sum), to_json(15))
+check("product", to_json([1,2,3,4] | product), to_json(24))
+check("min_a", to_json(nums | min_a), to_json(1))
+check("max_a", to_json(nums | max_a), to_json(9))
+check("count", to_json(nums | count), to_json(11))
+check("count fn", to_json(nums | count -> { _ > 4 }), to_json(5))
+check("find", to_json(nums | find -> { _ > 4 }), to_json(5))
+check("any_q", to_json(nums | any_q -> { _ > 8 }), to_json(true))
+check("all_q", to_json([1,2,3] | all_q -> { _ > 0 }), to_json(true))
+check("flat_map", to_json([1,2,3] | flat_map -> { [_, _ * 10] }), to_json([1,10,2,20,3,30]))
+check("chunk", to_json([1,2,3,4,5,6] | chunk(2)), to_json([[1,2],[3,4],[5,6]]))
+check("join", to_json([1,2,3] | join(", ")), to_json("1, 2, 3"))
+check("intersection", to_json([1,2,3,4] | intersection([2,4,6])), to_json([2,4]))
+check("union", to_json([1,2,3] | union([3,4,5])), to_json([1,2,3,4,5]))
+check("difference", to_json([1,2,3,4] | difference([2,4])), to_json([1,3]))
+check("zip", to_json([1,2,3] | zip([4,5,6])), to_json([[1,4],[2,5],[3,6]]))
+check("zip_hash", to_json(["a","b","c"] | zip_hash([1,2,3])), to_json({ a: 1, b: 2, c: 3 }))
+check("rotate", to_json([1,2,3,4,5] | rotate(2)), to_json([3,4,5,1,2]))
+check("fill", to_json(fill(3, 0)), to_json([0,0,0]))
+check("reduce", to_json([1,2,3,4,5] | reduce(->(a,b) { a + b })), to_json(15))
+check("shuffle size", to_json(([1,2,3] | shuffle) | count), to_json(3))
+
+tally_r = ["a","b","a"] | tally
+check("tally a", to_json(tally_r["a"]), to_json(2))
+check("tally b", to_json(tally_r["b"]), to_json(1))
+
+group_r = [1,2,3,4] | group_by -> { _ % 2 }
+check("group_by 0", to_json(group_r[0]), to_json([2,4]))
+check("group_by 1", to_json(group_r[1]), to_json([1,3]))
+
+count_r = [1,2,3,4,5] | count_by -> { _ > 3 }
+check("count_by f", to_json(count_r["false"]), to_json(3))
+check("count_by t", to_json(count_r["true"]), to_json(2))
+
+zh = ["a","b","c"] | zip_hash([1,2,3])
+check("zip_hash a", to_json(zh["a"]), to_json(1))
+check("zip_hash c", to_json(zh["c"]), to_json(3))
+
+print("")
+print("── Funciones nuevas ─────────────────────────────────────────────")
+
+part = [1,2,3,4,5,6] | partition -> { _ > 3 }
+check("partition ok", to_json(part[0]), to_json([4,5,6]))
+check("partition ko", to_json(part[1]), to_json([1,2,3]))
+
+check("none_q t", to_json([1,2,3] | none_q -> { _ > 10 }), to_json(true))
+check("none_q f", to_json([1,2,3] | none_q -> { _ > 2 }), to_json(false))
+
+check("min_by", to_json((personas | min_by -> { _.edad }).nombre), to_json("Luis"))
+check("max_by", to_json((personas | max_by -> { _.edad }).nombre), to_json("Eva"))
+
+check("find_index", to_json([10,20,30,40] | find_index -> { _ > 25 }), to_json(2))
+check("index_of_q", to_json([10,20,30,40] | index_of_q -> { _ == 20 }), to_json(1))
+
+freq = [1,2,2,3,3,3] | frequencies
+check("frequencies 1", to_json(freq[1]), to_json(1))
+check("frequencies 2", to_json(freq[2]), to_json(2))
+check("frequencies 3", to_json(freq[3]), to_json(3))
+
+check("sum_by", to_json(personas | sum_by -> { _.edad }), to_json(90))
+check_cerca("average", [1,2,3,4,5] | average,              3.0)
+check_cerca("avg_by",  personas | average_by -> { _.edad }, 30.0)
+
+check("zip_with", to_json([1,2,3] | zip_with([10,20,30], ->(x,y) { x + y })), to_json([11,22,33]))
+check("sliding", to_json([1,2,3,4,5] | sliding(3)), to_json([[1,2,3],[2,3,4],[3,4,5]]))
+check("flat_map_deep", to_json([[1,2],[3]] | flat_map_deep -> { _ }), to_json([1,2,3]))
+check("to_pairs", to_json([10,20,30] | to_pairs), to_json([[0,10],[1,20],[2,30]]))
+
+fp = [("a",1),("b",2)] | from_pairs
+check("from_pairs a", to_json(fp["a"]), to_json(1))
+check("from_pairs b", to_json(fp["b"]), to_json(2))
+
+check("tap", to_json(([1,2,3] | tap -> { _ })), to_json([1,2,3]))
+check("each orig", to_json(([1,2,3] | each -> { _ * 0 })), to_json([1,2,3])) 
+
+
+print("")
+print("── Pipelines encadenados ────────────────────────────────────────")
+
+check("pipeline base", to_json([3,1,4,1,5,9,2,6,5,3,5] | uniq | filter -> { _ > 3 } | sort | map -> { _ * 2 }), to_json([8,10,12,18]))
+
+check("pipeline objs", to_json(personas | sort_by -> { _.edad } | map -> { _.nombre + " (" + str(_.edad) + ")" } | join(", ")), to_json("Luis (25), Ana (30), Eva (35)"))
+
+check("pipeline part", to_json(range(1, 10) | partition -> { _ % 2 == 0 }), to_json([[2,4,6,8],[1,3,5,7,9]]))
+
+check("pipeline sum_by", to_json(personas | filter -> { _.edad > 25 } | sum_by -> { _.edad }), to_json(65))
+
+check("pipeline sliding", to_json([1,2,3,4,5] | sliding(2) | map -> { _[0] + _[1] }), to_json([3,5,7,9]))
+
+print("")
+print("── Resultado ────────────────────────────────────────────────────")
+print("  Total:   " + str(ok + err))
+print("  Passed:  " + str(ok))
+print("  Failed:  " + str(err))
+print("")

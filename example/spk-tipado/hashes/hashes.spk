@@ -1,0 +1,36 @@
+#@cc
+# Un registro con campos de tipos distintos es un struct, no un hash
+struct Persona {
+  nombre: string
+  edad: int
+  activo: bool
+}
+
+persona = Persona("Ana", 30, true)
+print(persona.nombre)
+
+# Un hash tiene un único tipo de valor
+h = { a: 1, b: 2, c: 3 }
+print(keys(h))
+print(values(h))
+print(has_key_q(h, "b"))
+print(merge(h, { d: 4 }))
+
+print(map_values(h, ->(v) { v * 10 }))
+
+# EXPECT:
+# Ana
+# [ "a", "b", "c" ]
+# [ 1, 2, 3 ]
+# true
+# {
+#   a: 1,
+#   b: 2,
+#   c: 3,
+#   d: 4,
+# }
+# {
+#   a: 10,
+#   b: 20,
+#   c: 30,
+# }

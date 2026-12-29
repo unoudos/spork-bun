@@ -1,0 +1,6 @@
+spk.server(3000)
+
+spk.get("/audio") { req =>
+  res = fetch("https://tinyurl.com/bach-cello-suite-1-ogg")
+  spk.respond(res.body, { "Content-Type": "audio/ogg" })
+}

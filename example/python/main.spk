@@ -1,0 +1,2 @@
+#@py
+python{use: "main.py"}

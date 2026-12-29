@@ -1,0 +1,263 @@
+#!/usr/bin/env bun
+// spork-bun — transpilador de Spork (.spk) a JavaScript para Bun.
+//   bun spork.ts build archivo.spk [-o salida.js]   genera el .js
+//   bun spork.ts run   archivo.spk [argumentos…]    genera el .js junto al .spk y lo ejecuta
+//   bun spork.ts archivo.spk [argumentos…]          igual que run
+import './host_bun';
+import { dlopen, FFIType, suffix } from 'bun:ffi';
+import { resolve, dirname, basename, join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, copyFileSync, readdirSync, statSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
+import { genPwa } from './core/emitter_web';
+import { tmpdir } from 'node:os';
+import { load, detectTarget, isVisual, compileVisual } from './core/spork_core';
+import { emitJs } from './core/emitter_js';
+import { setAssets } from './core/assets';
+import sporkJs from './core/libs/assets/spork.js' with { type: 'text' };
+import sporkCss from './core/libs/assets/spork.css' with { type: 'text' };
+// El runtime de interfaz (estado, botones, estilos) que se incrusta en cada .html.
+setAssets({ sporkJs: sporkJs as unknown as string, sporkCss: sporkCss as unknown as string });
+
+const MARK = '// generado por spork-bun';
+const USO = `uso:
+  bun spork.ts run   archivo.spk [argumentos…]
+  bun spork.ts build archivo.spk [-o salida.js]`;
+
+function die(msg: string): never { console.error(msg); process.exit(1); }
+
+function compile(file: string): string {
+  const source = readFileSync(file, 'utf8');
+  const errors: string[] = [], warnings: string[] = [];
+  const body = load(file, new Set([file]), errors, warnings, false);
+  const r = errors.length ? null : emitJs({ type: 'Program', body } as any, { cwd: dirname(file) });
+  for (const w of [...warnings, ...(r?.warnings ?? [])]) console.error('aviso: ' + w);
+  const all = [...errors, ...(r?.errors ?? [])];
+  if (all.length || !r) die(`errores en ${basename(file)}:\n  ` + all.join('\n  '));
+  return `${MARK} desde ${basename(file)} — no editar\n${r.code}\n`;
+}
+
+/** import "web" (y demás apps visuales): un .html autónomo en vez de un .js. */
+function compilePage(file: string) {
+  let r: ReturnType<typeof compileVisual>;
+  try { r = compileVisual(file); } catch (e) { die(`errores en ${basename(file)}:\n  ` + (e as Error).message); }
+  for (const w of r.warnings) console.error('aviso: ' + w);
+  if (r.errors.length) die(`errores en ${basename(file)}:\n  ` + r.errors.join('\n  '));
+  if (r.backend) die('spork-bun todavía no admite bun{} / python{} en apps web');
+  return { html: `${r.html}\n<!-- generado por spork-bun desde ${basename(file)} -->\n`, meta: r.meta };
+}
+
+/** Icono de la ventana: el de `# @icon` o, si no, <nombre>.ico/.png o icon.ico/.png junto al .spk. */
+function findIcon(file: string, fromMeta: string): string | undefined {
+  const dir = dirname(file), name = basename(file).replace(/\.spk$/i, '');
+  return [fromMeta, `${name}.ico`, `${name}.png`, 'icon.ico', 'icon.png'].find(f => f && existsSync(resolve(dir, f)));
+}
+
+/** Abre la ventana con spkui.dll dentro de este proceso y espera a que se cierre.
+ *  null = no se puede usar la librería (no está o no carga). Se busca en SPKUI_DLL y junto a sporkc.exe. */
+function openWindow(html: string, config: { title: string; width: number; height: number; dir: string; icon?: string }): number | null {
+  const name = process.platform === 'win32' ? `spkui.${suffix}` : `libspkui.${suffix}`;
+  const path = process.env.SPKUI_DLL || join(dirname(process.execPath), name);
+  if (!existsSync(path)) return null;
+  const cstr = (t: string) => Buffer.from(t + '\0', 'utf8');
+  try {
+    const lib = dlopen(path, {
+      spkui_run_window: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    });
+    return Number(lib.symbols.spkui_run_window(cstr(html), cstr(JSON.stringify(config))));
+  } catch (e) {
+    console.error(`aviso: no se pudo usar ${path}: ` + (e as Error).message);
+    return null;
+  }
+}
+
+/** Sin spkui.dll: spk.exe (junto a sporkc.exe o en el PATH) y, sin él, el navegador. */
+function open(page: string): string[] {
+  const beside = join(dirname(process.execPath), 'spk.exe');
+  const spk = existsSync(beside) ? beside : Bun.which('spk');
+  if (spk) return [spk, page];
+  return process.platform === 'win32' ? ['cmd', '/c', 'start', '', page] : ['xdg-open', page];
+}
+
+/** wasm{} / wasmc{} dentro del .spk, o un módulo #@wasm: hay que compilar Rust, y eso lo hace spork-wasm.js. */
+function wasmKind(source: string): 'inline' | 'module' | null {
+  if (/^#[ \t]*@wasm(-spk)?\b/m.test(source)) return 'module';
+  const code = source.replace(/^[ \t]*#.*$/gm, '');
+  return /^[ \t]*wasmc?[ \t]*\{(?![ \t]*use\b)/m.test(code) ? 'inline' : null;
+}
+
+/** Ejecuta spork-wasm.js (junto a sporkc.exe o junto a spork.ts) con el bun del PATH. */
+async function wasmHelper(...args: string[]): Promise<number> {
+  const helper = [dirname(process.execPath), import.meta.dir].map(d => join(d, 'spork-wasm.js')).find(f => existsSync(f));
+  if (!helper) die('para wasm falta spork-wasm.js junto a sporkc.exe');
+  const bun = Bun.which('bun') ?? die('para wasm hace falta bun en el PATH');
+  return await Bun.spawn([bun, helper, ...args], { stdio: ['inherit', 'inherit', 'inherit'] }).exited;
+}
+
+/** La página de una app con wasm{}: la compila el ayudante y la devuelve en un fichero temporal. */
+async function wasmPage(file: string): Promise<ReturnType<typeof compilePage>> {
+  const tmp = join(tmpdir(), `sporkc-${process.pid}.json`);
+  const rc = await wasmHelper('html', file, tmp);
+  if (rc !== 0) process.exit(rc);
+  const r = JSON.parse(readFileSync(tmp, 'utf8')) as ReturnType<typeof compilePage>;
+  rmSync(tmp, { force: true });
+  r.html = `${r.html}\n<!-- generado por spork-bun desde ${basename(file)} -->\n`;
+  return r;
+}
+
+/** <nombre>_server.ts: el navegador no carga wasm desde file://, así que la página se sirve por http. */
+function writeServer(file: string, htmlPath: string, out = file.replace(/\.spk$/i, '') + '_server.ts', port = 3100): void {
+  if (existsSync(out) && !/^\/\/ generado por spork/i.test(readFileSync(out, 'utf8'))) return;   // es tuyo: no se toca
+  writeFileSync(out, `// generado por spork-bun: sirve ${basename(htmlPath)} y su wasm de assets/
+// Uso: bun ${basename(out)} [puerto] [--no-open] [--android]
+import { existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+
+const dir = import.meta.dir;
+const wanted = Number(process.argv.slice(2).find(a => /^\\d+$/.test(a)) ?? ${port});
+
+async function handler(req: Request): Promise<Response> {
+  const path = decodeURIComponent(new URL(req.url).pathname);
+  const file = resolve(join(dir, path === '/' ? ${JSON.stringify(basename(htmlPath))} : path));
+  if (file.startsWith(dir + sep) && await Bun.file(file).exists()) return new Response(Bun.file(file));
+  return new Response('no encontrado', { status: 404 });
+}
+
+let server: ReturnType<typeof Bun.serve> | undefined;
+for (let port = wanted; !server && port < wanted + 20; port++) {
+  try { server = Bun.serve({ hostname: '127.0.0.1', port, fetch: handler }); } catch { /* ocupado: se prueba el siguiente */ }
+}
+if (!server) throw new Error('no hay ningún puerto libre desde ' + wanted);
+const url = 'http://localhost:' + server.port;
+console.log(url);
+if (process.argv.includes('--android')) android(server.port!);
+else if (!process.argv.includes('--no-open'))
+  Bun.spawn(process.platform === 'win32' ? ['cmd', '/c', 'start', '', url] : [process.platform === 'darwin' ? 'open' : 'xdg-open', url]);
+
+/** Con el móvil por USB (o el emulador): adb reverse y abre la app en su Chrome. */
+function android(port: number): void {
+  const exe = process.platform === 'win32' ? 'adb.exe' : 'adb';
+  const sdks = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
+    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Android', 'Sdk'),
+    process.env.HOME && join(process.env.HOME, 'Android', 'Sdk')];
+  const adb = Bun.which('adb') ?? sdks.map(d => d ? join(d, 'platform-tools', exe) : '').find(f => f && existsSync(f));
+  if (!adb) return console.error('No encuentro adb: instala las platform-tools de Android o define ANDROID_HOME');
+  const run = (...args: string[]) => Bun.spawnSync([adb, ...args], { stdout: 'pipe', stderr: 'pipe' });
+  const devices = run('devices').stdout.toString().split('\\n').map(l => l.trim().split('\\t')).filter(c => c[1] === 'device').map(c => c[0]!);
+  if (!devices.length) return console.error('No hay móvil ni emulador: conéctalo con la depuración USB activada y vuelve a ejecutar');
+  const address = 'http://localhost:' + port;
+  for (const id of devices) {
+    const rev = run('-s', id, 'reverse', 'tcp:' + port, 'tcp:' + port);
+    if (rev.exitCode !== 0) { console.error(id + ': ' + rev.stderr.toString().trim()); continue; }
+    const view = ['-s', id, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', address];
+    const chrome = run(...view, 'com.android.chrome');
+    if (chrome.exitCode !== 0 || /Error/.test(chrome.stdout.toString() + chrome.stderr.toString())) run(...view);
+    console.log(id + ': abierta. En Chrome: menú ⋮ → Añadir a pantalla de inicio → Instalar');
+  }
+}
+`);
+}
+
+/** PNG cuadrado de un color: sin icono propio el navegador no ofrece instalar la PWA. */
+function solidPng(size: number, color: string): Buffer {
+  const hex = /^#?([0-9a-f]{6})$/i.exec(color)?.[1] ?? '6200ee';
+  const rgb = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const row = Buffer.alloc(1 + size * 3);
+  for (let x = 0; x < size; x++) row.set(rgb, 1 + x * 3);
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    let c = 0xffffffff;
+    for (const b of body) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; }
+    const len = Buffer.alloc(4), crc = Buffer.alloc(4);
+    len.writeUInt32BE(data.length); crc.writeUInt32BE((c ^ 0xffffffff) >>> 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** #@pwa: carpeta <nombre>_pwa/ con index.html, manifest.json, sw.js, icono, assets/ (wasm incluido) y server.ts. */
+function writePwa(file: string, page: ReturnType<typeof compilePage>): string {
+  const dir = file.replace(/\.spk$/i, '') + '_pwa';
+  mkdirSync(dir, { recursive: true });
+  const assets = join(dirname(file), 'assets');
+  if (existsSync(assets)) cpSync(assets, join(dir, 'assets'), { recursive: true });
+  const cached = existsSync(join(dir, 'assets'))
+    ? (readdirSync(join(dir, 'assets'), { recursive: true }) as string[])
+        .filter(f => statSync(join(dir, 'assets', f)).isFile())
+        .map(f => 'assets/' + f.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/'))
+    : [];
+  const icon = findIcon(file, page.meta.icon);
+  if (icon && /\.png$/i.test(icon)) copyFileSync(resolve(dirname(file), icon), join(dir, 'icon.png'));
+  else writeFileSync(join(dir, 'icon.png'), solidPng(512, page.meta.color));
+  let html = page.html;
+  if (!html.includes('<!--HEAD-->')) html = html.replace('</head>', '<!--HEAD--></head>');
+  const files = genPwa(html, page.meta, true, cached);
+  // la versión de la caché cambia con el contenido: si no, el móvil se queda con la app anterior
+  const version = Bun.hash(files['index.html']! + cached.map(f => statSync(join(dir, decodeURIComponent(f))).mtimeMs).join()).toString(36);
+  files['sw.js'] = files['sw.js']!.replace(/^const CACHE = '([^']*)'/, `const CACHE = '$1-${version}'`);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  writeServer(file, join(dir, 'index.html'), join(dir, 'server.ts'), 3100 + Number(Bun.hash(page.meta.title) % 800n));
+  return dir;
+}
+
+/** No pisa un .js escrito a mano: solo sobrescribe los que generó spork-bun. */
+function save(out: string, code: string): void {
+  if (existsSync(out) && !readFileSync(out, 'utf8').startsWith(MARK))
+    die(`${out} ya existe y no lo generó spork-bun: no lo sobrescribo (usa -o)`);
+  writeFileSync(out, code);
+}
+
+const args = process.argv.slice(2);
+const cmd = args[0] === 'build' || args[0] === 'run' ? args.shift()! : 'run';
+const input = args.shift() ?? die(USO);
+const file = resolve(input);
+if (!/\.spk$/i.test(file)) die('se esperaba un archivo .spk\n' + USO);
+if (!existsSync(file)) die('no encontrado: ' + file);
+
+const source = readFileSync(file, 'utf8');
+const wasm = wasmKind(source);
+const visual = isVisual(source, dirname(file));
+if (wasm === 'module' || (wasm && !visual)) process.exit(await wasmHelper('run', file));
+const target = detectTarget(source);
+if (target === 'pwa' && !visual) die('#@pwa necesita una app visual (app / page)');
+if (target !== 'bun' && target !== 'pwa') die(`spork-bun solo genera JavaScript para Bun (la cabecera pide "${target}")`);
+
+let out = file.replace(/\.spk$/i, visual ? '.html' : '.js');
+if (visual) {
+  const i = args.indexOf('-o');
+  if (cmd === 'build' && i >= 0) out = resolve(args[i + 1] ?? die(USO));
+  if (out === file) die('la salida no puede ser el propio .spk');
+  // Si ya hay un .html que no es nuestro, se deja como está y se escribe al lado.
+  if (i < 0 && existsSync(out) && !readFileSync(out, 'utf8').includes('<!-- generado por spork-bun'))
+    out = file.replace(/\.spk$/i, '.bun.html');
+  const page = wasm ? await wasmPage(file) : compilePage(file);
+  if (target === 'pwa') {
+    const dir = writePwa(file, page);
+    console.log('PWA en ' + dir);
+    if (cmd === 'build') process.exit(0);
+    const extra = /^#[ \t]*@pwa-and\b/m.test(source) ? ['--android'] : [];
+    process.exit(await Bun.spawn([Bun.which('bun') ?? die('para servir la PWA hace falta bun en el PATH'), join(dir, 'server.ts'), ...extra], { stdio: ['inherit', 'inherit', 'inherit'] }).exited);
+  }
+  writeFileSync(out, page.html);
+  if (wasm) writeServer(file, out);
+  if (cmd === 'build') console.log(out);
+  else {
+    const { title, windowW, windowH, icon } = page.meta;
+    const rc = openWindow(page.html, { title, width: windowW, height: windowH, dir: dirname(file), icon: findIcon(file, icon) });
+    process.exit(rc ?? await Bun.spawn(open(out), { stdio: ['inherit', 'inherit', 'inherit'] }).exited);
+  }
+} else if (cmd === 'build') {
+  const i = args.indexOf('-o');
+  if (i >= 0) out = resolve(args[i + 1] ?? die(USO));
+  if (out === file) die('la salida no puede ser el propio .spk');
+  save(out, compile(file));
+  console.log(out);
+} else {
+  save(out, compile(file));
+  // Con AOT (bun compile) el .exe no trae la línea de comandos de Bun: se usa el bun del PATH.
+  // Sin AOT (bun build --compile) y sin bun instalado, BUN_BE_BUN=1 hace que el propio .exe actúe como Bun.
+  const p = Bun.spawn([Bun.which('bun') ?? process.execPath, 'run', out, ...args], { stdio: ['inherit', 'inherit', 'inherit'], env: { ...process.env, BUN_BE_BUN: '1' } });
+  process.exit(await p.exited);
+}
