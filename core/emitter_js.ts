@@ -142,6 +142,14 @@ export function detectPythonPackages(userCode: string): string[] {
     return withExtras(uvAnnotation[1].split(',').map(p => p.trim()).filter(Boolean));
   }
 
+  // Metadatos estándar de scripts (PEP 723): # /// script … dependencies = [...] … # ///
+  const meta = userCode.match(/^[ \t]*# \/\/\/ script[ \t]*\r?\n([\s\S]*?)^[ \t]*# \/\/\/[ \t]*$/m);
+  if (meta) {
+    const body = meta[1].replace(/^[ \t]*# ?/gm, '');
+    const deps = body.match(/^dependencies\s*=\s*\[((?:\s*(?:"[^"]*"|'[^']*')\s*,?)*)\s*\]/m);
+    if (deps) return withExtras([...deps[1].matchAll(/"([^"]*)"|'([^']*)'/g)].map(d => d[1] ?? d[2]));
+  }
+
   const pkgs = new Set<string>();
   // Los import pueden ir sangrados (dentro de def, try, if…) y ser listas: `import os, requests`
   const importRe = /^[ \t]*(?:from[ \t]+([a-zA-Z_]\w*)|import[ \t]+([a-zA-Z_][\w .,]*))/gm;
@@ -151,6 +159,9 @@ export function detectPythonPackages(userCode: string): string[] {
     for (const mod of mods) {
       if (PY_STDLIB.has(mod)) continue;
       if (mod.startsWith('__')) continue;
+      // pythonnet: `clr` es el paquete pythonnet, y System/Microsoft son espacios de nombres .NET, no paquetes
+      if (mod === 'clr') { pkgs.add('pythonnet'); continue; }
+      if ((mod === 'System' || mod === 'Microsoft') && /^[ \t]*import[ \t]+(?:[\w.]+[ \t]*,[ \t]*)*clr\b/m.test(userCode)) continue;
       pkgs.add(PY_MODULE_TO_PKG[mod] ?? mod);
     }
   }
@@ -715,6 +726,8 @@ class Emitter {
       case 'StructDef': return this.structDef(n);
       case 'IfStatement': {
         const isMain = n.test?.type === 'Identifier' && n.test.name === '__main__';
+        // `if __main__` de un módulo importado: su código acaba en el mismo fichero (import.meta.main sería true), así que se quita.
+        if (isMain && (n as any).__lib) return n.alternate ? this.stmts(n.alternate) : '';
         const test = isMain ? (this.web ? 'true' : 'import.meta.main') : unparen(this.expr(n.test));
         let out = `if (${test}) {\n${ind(this.stmts(n.consequent))}\n}`;
         if (n.alternate) out += n.alternate.length === 1 && n.alternate[0].type === 'IfStatement'
@@ -746,15 +759,48 @@ class Emitter {
 
   /** wasm "app.wasm" { def f(a: int) -> int ... } en Bun: carga el .wasm real y declara f() como wrappers (int/i64 ↔ BigInt) */
   wasmN = 0;
+  wasmPkg?: WasmPkg; private wasmPkgDone = false;
+  /** wasm{} con código propio en un programa de consola: el paquete ya compilado (assets/) se carga y sus funciones quedan declaradas. */
+  wasmPkgLoad(p: WasmPkg): string {
+    if (this.wasmPkgDone) return '';
+    this.wasmPkgDone = true;
+    return [
+      `const __wasmPkg = await import(${JSON.stringify('./assets/' + p.js)});`,
+      `await __wasmPkg.default({ module_or_path: await Bun.file(import.meta.dir + ${JSON.stringify('/assets/' + p.wasm)}).arrayBuffer() });`,
+      `const __wasmRet = (r) => typeof r === 'bigint' && r >= -9007199254740991n && r <= 9007199254740991n ? Number(r) : r;`,
+      ...Object.entries(p.fns).map(([name, big]) =>
+        `const ${san(name)} = (...a) => __wasmRet(__wasmPkg.${name}(...a.map((v, i) => ${JSON.stringify(big)}[i] ? BigInt(v) : v)));`),
+    ].join('\n');
+  }
+  /** wasm {use: "x.wasm", js: "x.mjs"}: módulo con su JS de arranque (estilo Emscripten). Con sqlite3 además declara exec_sql(). */
+  wasmGlue(n: any): string {
+    const near = (p: string) => { const f = resolvePath(this.cwd, p); return [f.replace(/([^\\/]+)$/, 'assets/$1'), f]; };
+    const pick = (p: string) => `${JSON.stringify(near(p))}.find(p => require('node:fs').existsSync(p))`;
+    const mod = `__wasm${++this.wasmN}`;
+    const out = [
+      `const ${mod}_js = ${pick(n.jsSrc)}, ${mod}_bin = ${pick(n.wasmSrc)};`,
+      `if (!${mod}_js || !${mod}_bin) throw new Error(${JSON.stringify(`No se encuentran ${n.wasmSrc} y ${n.jsSrc} (ni en assets/)`)});`,
+      ...(/sqlite/i.test(n.jsSrc) ? [`globalThis.sqlite3ApiConfig = { warn: (...a) => { if (!/opfs/i.test(a.map(String).join(' '))) console.warn(...a); } };`] : []),
+      `const ${mod} = await (await import(${mod}_js)).default({ wasmBinary: await Bun.file(${mod}_bin).arrayBuffer() });`,
+    ];
+    if (/sqlite/i.test(n.jsSrc)) out.push(
+      `const ${mod}_db = new ${mod}.oo1.DB(':memory:');`,
+      `// exec_sql(sql): un solo dato se devuelve suelto; varias filas, como lista de objetos`,
+      `const exec_sql = (sql) => { const rows = ${mod}_db.exec({ sql, rowMode: 'object', returnValue: 'resultRows' });`,
+      `  return rows.length === 1 && Object.keys(rows[0]).length === 1 ? Object.values(rows[0])[0] : rows; };`,
+    );
+    return out.join('\n');
+  }
   wasmLoad(n: any): string {
     if (this.web) return '';   // en el navegador lo gestiona emitter_web
+    if (!n.wasmSrc && this.wasmPkg) return this.wasmPkgLoad(this.wasmPkg);
     if (!n.wasmSrc) { this.errors.push('wasm{} propio (wasm-pack) solo funciona en apps visuales (import "web"); en Bun usa wasm "archivo.wasm" { def ... }'); return ''; }
-    if (n.jsSrc) { this.errors.push('wasm {use:…, js:…} (módulo con glue JS) no está soportado en Bun'); return ''; }
+    if (n.jsSrc) return this.wasmGlue(n);
     const file = resolvePath(this.cwd, n.wasmSrc);
     const mod = `__wasm${++this.wasmN}`;
     const BIG = new Set(['int', 'i64', 'u64']);
     const out: string[] = [
-      `const ${mod} = await (async () => { const f = Bun.file(${JSON.stringify(file)}); if (!(await f.exists())) throw new Error(${JSON.stringify(`No se encuentra ${n.wasmSrc} (compílalo antes con wasmc{})`)}); return (await WebAssembly.instantiate(await f.arrayBuffer(), {})).instance.exports; })();`,
+      `const ${mod} = await (async () => { const near = Bun.file(${JSON.stringify(file)}); const f = (await near.exists()) ? near : Bun.file(${JSON.stringify(file.replace(/([^\\/]+)$/, 'assets/$1'))}); if (!(await f.exists())) throw new Error(${JSON.stringify(`No se encuentra ${n.wasmSrc} (compílalo antes con wasmc{})`)}); return (await WebAssembly.instantiate(await f.arrayBuffer(), {})).instance.exports; })();`,
     ];
     for (const fn of (n.body ?? []).filter((x: any) => x?.type === 'FunctionDef')) {
       const names = (fn.params ?? []).map((p: any) => san(p.name));
@@ -865,11 +911,14 @@ class Emitter {
 
 /** Fragmento a compilar junto al programa (para el target web): una expresión o una lista de sentencias. */
 export interface Frag { expr?: any; stmts?: any[]; /** nombres locales (variable de fila, parámetros de componente) */ locals?: string[] }
-export interface EmitOpts { /** web, modo script: variables y funciones de módulo dentro de la IIFE (rápido); se exponen en window */ scoped?: boolean; /** con scoped: texto del HTML/JS crudo de la página; solo los nombres que aparecen en él se exponen en window */ rawText?: string; /** web: el programa espera a window.__spkWasmReady (módulos import "wasm=…") antes de arrancar */ awaitWasm?: boolean; cwd?: string; /** nombres que son globales (p. ej. estado de la UI): nunca se hoistean como locales */ globals?: string[]; frags?: Frag[]; /** generar lineMap (JS→.spk) */ lineMap?: boolean; /** 'bun' (por defecto) o 'web': JS para el navegador (prelude_web.ts) */ target?: 'bun' | 'web' }
+export interface EmitOpts { wasmPkg?: WasmPkg; /** web, modo script: variables y funciones de módulo dentro de la IIFE (rápido); se exponen en window */ scoped?: boolean; /** con scoped: texto del HTML/JS crudo de la página; solo los nombres que aparecen en él se exponen en window */ rawText?: string; /** web: el programa espera a window.__spkWasmReady (módulos import "wasm=…") antes de arrancar */ awaitWasm?: boolean; cwd?: string; /** nombres que son globales (p. ej. estado de la UI): nunca se hoistean como locales */ globals?: string[]; frags?: Frag[]; /** generar lineMap (JS→.spk) */ lineMap?: boolean; /** 'bun' (por defecto) o 'web': JS para el navegador (prelude_web.ts) */ target?: 'bun' | 'web' }
 export interface EmitResult2 extends EmitResult { frags: string[]; /** línea JS (1-based) → línea .spk (1-based) */ lineMap: Map<number, number> }
 
+/** Paquete de wasm-pack de un wasm{} de consola: ficheros en assets/ y, por función, qué parámetros son i64/u64. */
+export interface WasmPkg { js: string; wasm: string; fns: Record<string, boolean[]> }
+
 export function emitJs(ast: Node, opts: EmitOpts = {}): EmitResult & { frags: string[]; lineMap: Map<number, number> } {
-  const em = new Emitter(opts.cwd); em.marks = !!opts.lineMap;
+  const em = new Emitter(opts.cwd); em.marks = !!opts.lineMap; em.wasmPkg = opts.wasmPkg;
   if (opts.target === 'web') { em.web = true; em.map = WEB_MAPPING; }
   if (ast.type !== 'Program') return { code: '', errors: ['Se esperaba un nodo Program'], warnings: [], frags: [], lineMap: new Map() };
   const body: any[] = (ast as any).body;
@@ -907,7 +956,7 @@ export function emitJs(ast: Node, opts: EmitOpts = {}): EmitResult & { frags: st
       // Para el HTML crudo (onclick="f()") y los bloques JS de la página, las funciones y variables se exponen en window (variables: getter/setter).
       const vars = [...em.topVars];
       const fns = body.filter((x: any) => (x.type === 'FunctionDef' || x.type === 'AsyncFunctionDef' || x.type === 'StructDef') && x.name).map((x: any) => san(x.name));
-      const raw = opts.rawText ?? '', used = (n: string) => raw !== '' && new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\b').test(raw);   // solo se expone lo que el HTML/JS crudo menciona
+      const raw = opts.rawText ?? '', words = new Set([...(raw.match(/\w+/g) ?? []), ...(raw.match(/[\w$]+/g) ?? [])]), used = (n: string) => words.has(n);   // solo se expone lo que el HTML/JS crudo menciona
       const expo = [...fns.filter(used).map(f => `window.${f} = ${f};`),
         ...vars.filter(v => !fns.includes(v) && used(v)).map(v => `try { Object.defineProperty(window, ${JSON.stringify(v)}, { configurable: true, get: () => ${v}, set: (x) => { ${v} = x; } }); } catch (_) {}`)];
       const wrapped = `(async () => {\n${ind([vars.length ? `var ${vars.join(', ')};` : '', ...defs, ...expo].filter(Boolean).join('\n'))}\n${opts.awaitWasm ? '  await window.__spkWasmReady;\n' : ''}${ind(inits.join('\n'))}\n})().catch(__spkWeb.fail);`;

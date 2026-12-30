@@ -1,4 +1,4 @@
-#@cc
+
 @memo
 def fib(n: i128) -> i128 {
     if n < 3 {

@@ -124,6 +124,9 @@ html {
   window.dist      = (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1);
   window.map       = (v, a, b, c, d) => c + (v - a) / (b - a) * (d - c);
   window.noise     = () => Math.random();
+  // random() · random(max) · random(min, max) · random(lista), como en p5/q5.
+  window.random    ??= (a, b) => Array.isArray(a) ? a[Math.floor(Math.random() * a.length)]
+                              : a === undefined ? Math.random() : b === undefined ? Math.random() * a : a + Math.random() * (b - a);
 
   // ── Input de teclado (API compatible con Q5) ──────────────────────────
   const _keys = new Set();

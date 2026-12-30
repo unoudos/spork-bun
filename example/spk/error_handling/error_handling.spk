@@ -1,4 +1,4 @@
-#@cc
+
 # 27_error_handling.spk — Manejo de errores
 
 # rescue básico con finally

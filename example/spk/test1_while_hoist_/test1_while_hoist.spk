@@ -1,4 +1,4 @@
-#@cc
+
 # TEST 1 — hoisting en WHILE
 # Qué prueba: "msg" se asigna por primera vez DENTRO del while. Si el
 # emitter no la saca del scope del loop, esto falla con "undefined"/

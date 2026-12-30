@@ -1,4 +1,4 @@
-#@cc
+
 # Hash y arrays
 frutas = ["manzana", "pera", "naranja", "kiwi"]
 precios = {manzana: 1.5, pera: 2.0, naranja: 0.8, kiwi: 3.5}

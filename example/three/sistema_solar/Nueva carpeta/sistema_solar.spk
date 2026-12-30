@@ -1,5 +1,5 @@
 # @title "Sistema Solar — Spork + Three.js"
-import "three2"
+import "three"
 
 # ── Variables globales ──────────────────────────────────────────────────
 sol      = null

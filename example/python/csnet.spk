@@ -1,4 +1,3 @@
-#@py
 python{
 # uv: pythonnet
 import sys, clr

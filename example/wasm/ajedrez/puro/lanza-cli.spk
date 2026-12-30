@@ -1,9 +1,16 @@
-#@bun
 # @title "Ajedrez — granos por escaque"
 
-import "ajedrez.wasm.js": granos_en_escaque
+wasm {
+  rust {
+    #[wasm_bindgen]
+    pub fn granos_en_escaque(escaque: i32) -> String {
+      let g: u128 = 1u128 << (escaque as u32 - 1);
+      g.to_string()
+    }
+  }
+}
 
-for escaque in 1..65{
+for escaque in 1..65 {
   g = granos_en_escaque(escaque)
   print("Escaque #{escaque}: #{g} granos")
-  }
+}

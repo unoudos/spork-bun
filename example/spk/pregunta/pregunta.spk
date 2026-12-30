@@ -1,4 +1,4 @@
-#@cc
+
 #= Te pregunta quién eres y sólo si eres la persona indicada te
 pregunta la contraseña.
 Tomado de Automate the boring stuff con Python =#

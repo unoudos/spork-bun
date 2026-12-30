@@ -33,6 +33,9 @@ const Q5_BOOT = `<script>(function waitQ5(n){
       var el = document.documentElement;
       Object.defineProperty(window, 'windowWidth',  {get:function(){return el.clientWidth||window.innerWidth;}, configurable:true});
       Object.defineProperty(window, 'windowHeight', {get:function(){return el.clientHeight||window.innerHeight;}, configurable:true});
+      // Chrome/WebView2 no pinta trazos de longitud cero, que es como q5 dibuja point(): se alarga una pizca.
+      var _q5Point = window.point;
+      if(_q5Point && window.line) window.point = function(x,y){ if(x && x.x!==undefined){ y=x.y; x=x.x; } window.line(x,y,x+0.01,y); };
       if(_userSetup) _userSetup();
     };
     new Q5('global');

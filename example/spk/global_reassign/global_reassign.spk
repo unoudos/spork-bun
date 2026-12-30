@@ -1,4 +1,4 @@
-#@cc
+
 # 16_global_reassign.spk — Regresión: variable global reasignada a tipo distinto
 
 # number → string

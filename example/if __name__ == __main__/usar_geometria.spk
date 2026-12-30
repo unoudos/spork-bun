@@ -1,4 +1,4 @@
-#@py
+
 # usar_geometria.spk — Usa la librería sin ejecutar su bloque __main__
 import "geometria"
 

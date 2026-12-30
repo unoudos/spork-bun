@@ -1,4 +1,4 @@
-#@cc
+
 # Test del grupo B: filesystem adicional (f_copy, f_move, f_rename, f_delete,
 # f_append, deltree, dir_exists_q, dir_move_q, file_exists_q, dir_list,
 # dir_list_files) y path utils (path_join, path_dir, path_base, path_ext,

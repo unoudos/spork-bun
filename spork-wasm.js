@@ -103387,8 +103387,9 @@ by @uno_u_dos  \xB7  x.com/uno_u_dos  \xB7  github.com/unoudos
 
 // wasm_entry.ts
 init_spork3();
+init_spork_rs();
 import { resolve as resolve14, join as join17, dirname as dirname15, basename as basename17 } from "path";
-import { writeFileSync as writeFileSync13, readFileSync as readFileSync15, existsSync as existsSync17, statSync as statSync8, mkdirSync as mkdirSync13, copyFileSync as copyFileSync9, rmSync as rmSync4, utimesSync } from "fs";
+import { writeFileSync as writeFileSync13, readFileSync as readFileSync15, readdirSync as readdirSync5, existsSync as existsSync17, statSync as statSync8, mkdirSync as mkdirSync13, copyFileSync as copyFileSync9, rmSync as rmSync4, utimesSync } from "fs";
 import { homedir as homedir3 } from "os";
 var [mode, file, out] = process.argv.slice(2);
 var abs = file ? resolve14(file) : "";
@@ -103423,7 +103424,8 @@ var stamp = join17(dir, "assets", `${name}.wasm.hash`);
 var hash = () => Bun.hash(rustCode(source)).toString(36);
 var now = new Date;
 function reuse() {
-  const pkg = [`${name}.js`, `${name}_bg.wasm`];
+  const crate = name.replace(/-/g, "_");
+  const pkg = [`${crate}.js`, `${crate}_bg.wasm`];
   const inAssets = pkg.map((f) => join17(dir, "assets", f));
   const wasmc = [`${name}_wasmc.wasm`, `${name}_wasmc.wasm.json`].map((f) => join17(dir, f));
   const built = [...inAssets, ...wasmc].filter((f) => existsSync17(f));
@@ -103467,11 +103469,51 @@ if (mode === "html" && file && out) {
 `));
     process.exit(1);
   }
-  if (r.backend) {
-    console.error("spork-bun todav\xEDa no admite bun{} / python{} en apps web");
+  const html = r.html.replace(/\(async\s*\(\)\s*=>\s*\{\s*try\s*\{(?=(?:(?!\(async)[\s\S])*?\[state_load\])/g, (m) => `${m}await window.__spkWasmReady;`).replace("window.__spkWasmIsReady=true;", (m) => `${m}window.Spork&&Spork.refresh&&Spork.refresh();`);
+  writeFileSync13(out, JSON.stringify({ html, meta: r.meta, backend: r.backend }));
+  remember();
+  cleanup();
+  process.exit(0);
+}
+if (mode === "wasmc" && file) {
+  const built = abs.replace(/\.spk$/i, ".wasm"), dest = join17(dir, "assets", basename17(built));
+  rmSync4(built, { force: true });
+  await compileWasmc(basename17(abs), dir);
+  if (!existsSync17(built))
+    process.exit(1);
+  mkdirSync13(join17(dir, "assets"), { recursive: true });
+  for (const ext of ["", ".json", ".js"])
+    if (existsSync17(built + ext)) {
+      copyFileSync9(built + ext, dest + ext);
+      rmSync4(built + ext);
+    }
+  console.log(dest);
+  rmSync4(join17(dir, "wasmc_out"), { recursive: true, force: true });
+  cleanup();
+  process.exit(0);
+}
+if (mode === "pkg" && file && out) {
+  reuse();
+  if (!await ensureWasmPkg(abs, source))
+    process.exit(1);
+  if (!copyWasmPkgTo(abs, source, join17(dir, "assets"))) {
+    console.error("no se gener\xF3 el paquete wasm");
     process.exit(1);
   }
-  writeFileSync13(out, JSON.stringify({ html: r.html, meta: r.meta }));
+  const info = join17(dir, "assets", `${name}.pkg.json`), pkg = join17(wasmOut, "pkg");
+  const wasm = readdirSync5(pkg).find((f) => f.endsWith("_bg.wasm")), js = wasm.replace(/_bg\.wasm$/, ".js"), dts = join17(pkg, js.replace(/js$/, "d.ts"));
+  if (existsSync17(dts)) {
+    const fns = {};
+    for (const m of readFileSync15(dts, "utf8").matchAll(/^export function (\w+)\((.*?)\):/gm))
+      if (m[1] !== "initSync")
+        fns[m[1]] = m[2] ? m[2].split(",").map((p) => /\bbigint\b/.test(p)) : [];
+    writeFileSync13(info, JSON.stringify({ js, wasm, fns }));
+  }
+  if (!existsSync17(info)) {
+    console.error(`falta ${info}: borra la carpeta assets y vuelve a ejecutar`);
+    process.exit(1);
+  }
+  writeFileSync13(out, readFileSync15(info, "utf8"));
   remember();
   cleanup();
   process.exit(0);

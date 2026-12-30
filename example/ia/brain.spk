@@ -1,11 +1,11 @@
 print "Comprobando entorno..."
 
-download("https://unpkg.com/brain.js@2.0.0-beta.2/dist/brain-browser.min.js", "brain.js")
+download("https://unpkg.com/brain.js@2.0.0-beta.2/dist/brain-browser.min.js", "brain.min.js")
 
 print "Entrenando red neuronal..."
 
 bun {
-    const brain = require('./brain.js');
+    const brain = require('./brain.min.js');
     const net = new brain.NeuralNetwork();
 
     net.train([

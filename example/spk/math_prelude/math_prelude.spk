@@ -1,4 +1,4 @@
-#@cc
+
 # Test de las funciones matemáticas nuevas añadidas a prelude.rs:
 # lcm, truncate, cbrt, sign, deg_to_rad, rad_to_deg, divmod, PI, E, TAU, INF, NAN
 

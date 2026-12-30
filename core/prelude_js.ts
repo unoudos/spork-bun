@@ -627,7 +627,10 @@ export const BASE_MAPPING: Record<string, TranspilerFunc> = {
     // dentro de funciones o asignaciones el PRELUDE_MAPPING los resuelve aquí.
     // spk.server(puerto) { req => ... spk.respond(cuerpo, cabeceras) }  — servidor HTTP sobre Bun.serve.
     // El valor de retorno del bloque puede ser un spk.respond(...) (Response) o un texto.
-    "spk.server":  ([p, h])  => `Bun.serve({ port: ${p}, hostname: '0.0.0.0', idleTimeout: 0, async fetch(__req) { const __r = await (${h ?? '(() => "")'})(__req); return __r instanceof Response ? __r : new Response(__r == null ? '' : (typeof __r === 'object' ? JSON.stringify(__r) : String(__r))); } }), console.log('spk.server corriendo en http://localhost:' + ${p} + '/')`,
+    // spk.get/spk.post(ruta) { req => ... } — rutas de un spk.server(puerto) sin bloque propio.
+    "spk.get":     ([r, h])  => `(globalThis.__spkRoutes ??= new Map()).set('GET ' + ${r}, ${h})`,
+    "spk.post":    ([r, h])  => `(globalThis.__spkRoutes ??= new Map()).set('POST ' + ${r}, ${h})`,
+    "spk.server":  ([p, h])  => `Bun.serve({ port: ${p}, hostname: '0.0.0.0', idleTimeout: 0, async fetch(__req) { const __r = await (${h ?? '((__req) => { const __m = globalThis.__spkRoutes; if (!__m) return ""; const __h = __m.get(__req.method + " " + new URL(__req.url).pathname); return __h ? __h(__req) : new Response("404", { status: 404 }); })'})(__req); return __r instanceof Response ? __r : new Response(__r == null ? '' : (typeof __r === 'object' ? JSON.stringify(__r) : String(__r))); } }), console.log('spk.server corriendo en http://localhost:' + ${p} + '/')`,
     "spk.respond": ([b, h])  => `new Response(${b ?? "''"}, { headers: ${h ?? '{}'} })`,
     // fetch(url[, opciones]) → Response ya resuelta (res.body es un stream, res.status, res.ok…); añade User-Agent si no se dan opciones
     "fetch":       ([a, o])  => `(await fetch(${a}, ${o ?? "{ headers: { 'User-Agent': 'Spork/1.0 (https://github.com/uno_u_dos)' } }"}))`,

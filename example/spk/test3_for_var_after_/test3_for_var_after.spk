@@ -1,4 +1,4 @@
-#@cc
+
 # TEST 3 — scope de la variable PROPIA del for tras un break
 # Qué prueba: exactamente el bug original de guess.spk — "i" es el
 # nombre que itera el for, y se usa DESPUÉS de que el loop termina (con

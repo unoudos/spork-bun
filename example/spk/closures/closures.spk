@@ -1,4 +1,3 @@
-#@cc
 # 19_closures.spk — Closures y funciones anidadas
 
 # Closure captura variable del scope externo

@@ -1,4 +1,4 @@
-#@cc
+
 # TEST 4 — las 3 formas de rand()
 # Qué prueba: rand() (float 0-1), rand(n) (entero [0,n)), y rand(min,max)
 # (entero inclusive [min,max]) — esta última es la que estaba rota (el

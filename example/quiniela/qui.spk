@@ -1,4 +1,3 @@
-#@rs
 import "web"
 print("Descargando 65 jornadas...")
 

@@ -1,4 +1,4 @@
-#@cc
+
 # TEST 2 — hoisting en FOR (variable que NO es el contador del loop)
 # Qué prueba: "ultimo" se asigna por primera vez DENTRO del for. Distinto
 # del contador del loop (eso lo prueba el TEST 3) — este es el patrón que

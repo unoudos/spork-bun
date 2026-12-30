@@ -1,4 +1,4 @@
-#@cc
+
 # 17_fmt_literals.spk — Regresión: formatter no corrompe literales numéricos
 
 # Verificamos que el emitter produce los valores correctos

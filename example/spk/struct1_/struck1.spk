@@ -1,4 +1,4 @@
-#@cc
+
 # Spork
 struct Point {
  x: float,

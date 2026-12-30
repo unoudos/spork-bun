@@ -1,4 +1,4 @@
-#@cc
+
 h = { nombre: "Ana", edad: 30, activo: true }
 
 print(h["nombre"])

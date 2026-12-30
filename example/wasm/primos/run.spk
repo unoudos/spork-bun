@@ -1,7 +1,7 @@
 # @title "Buscador de Números Primos"
 
 wasm "primos.wasm" {
-  def es_primo(n: int): str
+  def es_primo(n: int) -> int
 }
 
 print("Buscando primos con Wasm integrado...")

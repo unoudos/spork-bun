@@ -1,4 +1,4 @@
-#@cc
+
 # TEST 5 — casts (int/float/str) como primera asignación dentro de un loop
 # Qué prueba: "valor" e "texto" se asignan por primera vez DENTRO del for
 # usando int(...)/str(...) — este es el patrón que rompía la inferencia

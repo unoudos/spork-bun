@@ -1,4 +1,4 @@
-#@cc
+
 # Test de matrices y números complejos añadidos a prelude.rs:
 # mat_new, mat_get, mat_set, mat_add, mat_sub, mat_mul, mat_scale, mat_t,
 # mat_rows, mat_cols, mat_eye, mat_trace, mat_print, mat_eq,

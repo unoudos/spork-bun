@@ -1,5 +1,3 @@
-#@cc
-
 # 32_async_await.spk — async/await
 
 async def fetch_data(x) {

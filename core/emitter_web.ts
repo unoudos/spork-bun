@@ -670,7 +670,7 @@ ${safeInline(hoisted.join('\n'))}
 ${computedJs}
 ${stateInit}
 ${watchJs}
-${opts.wasmBoot ? safeInline(`window.__spkWasmReady.then(function(){\n${rawJs.join('\n')}\nwindow.__spkWasmIsReady=true;window.dispatchEvent(new Event('spork-wasm-ready'));\n}).catch(function(e){console.error('wasm:',e);var d=document.createElement('pre');d.style.color='#c00';d.textContent='Error cargando wasm: '+e;document.body.prepend(d);});`) : safeInline(rawJs.join('\n'))}
+${opts.wasmBoot ? safeInline(`window.__spkWasmReady.then(function(){\n${onWasmReady(rawJs.join('\n'), false)}\nwindow.__spkWasmIsReady=true;window.dispatchEvent(new Event('spork-wasm-ready'));\n}).catch(function(e){console.error('wasm:',e);var d=document.createElement('pre');d.style.color='#c00';d.textContent='Error cargando wasm: '+e;document.body.prepend(d);});`) : safeInline(onWasmReady(rawJs.join('\n'), true))}
 ${multi ? ROUTER : ''}
 ${loadJs}
 ${serverLoadJs}
@@ -743,3 +743,13 @@ const BACKEND_CLIENT = `(() => {
     const i = ++id; P[i] = { res, rej }; const m = JSON.stringify({ id: i, fn, args: a });
     open(); ws.readyState === 1 ? ws.send(m) : Q.push(m); }) });
 })();`;
+
+/** on_wasm_ready { }: si la página lanza ella el evento (carga su propio wasm desde js{}), espera a ese evento;
+ *  y si usa await, va dentro de una función async (en un <script> normal no vale el await suelto). */
+function onWasmReady(js: string, standalone: boolean): string {
+  const waits = standalone && /dispatchEvent\([^)]*spork-wasm-ready/.test(js);
+  return js.replace(/\/\*@@OWR@@\*\/([\s\S]*?)\/\*@@OWR_END@@\*\//g, (_, body: string) =>
+    waits ? `window.addEventListener('spork-wasm-ready', async function(){${body}}, { once: true });`
+    : /\bawait\b/.test(body) ? `;(async function(){${body}})();`
+    : body);
+}

@@ -1,4 +1,4 @@
-#@cc
+
 print("Hola desde Spork con llaves!")
 print ""
 def saludar(nombre) {

@@ -1,4 +1,4 @@
-#@cc
+
 # Ejemplo de lógica básica e interpolación
 def saludar(nombre, hora) {
   if hora < 12 {

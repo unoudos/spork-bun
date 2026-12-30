@@ -1,4 +1,4 @@
-#@cc
+
 # 33_struct.spk — Struct
 
 struct Point{

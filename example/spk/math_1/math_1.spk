@@ -1,4 +1,4 @@
-#@cc
+
 print(abs(-5))
 print(sqrt(16))
 print(ceil(3.2))

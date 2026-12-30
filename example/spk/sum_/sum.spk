@@ -1,4 +1,4 @@
-#@cc
+
 ##@crate "ethnum" "*"
 def suma_test(n) {
     return n + 1n

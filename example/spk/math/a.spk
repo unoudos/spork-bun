@@ -1,4 +1,4 @@
-#@cc
+
 x = sqrt(2)
 print(x)
 print(x**2)

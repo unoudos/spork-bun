@@ -1,4 +1,4 @@
-#@cc
+
 def hola(){
     def segunda_llamada(){
         print("¡Hola!")

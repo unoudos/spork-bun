@@ -1,4 +1,3 @@
-#@cc
 # 24_compound_assign.spk — Operadores de asignación compuesta
 
 x = 10

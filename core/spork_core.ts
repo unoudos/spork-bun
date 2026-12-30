@@ -82,8 +82,8 @@ export function extractRawHtml(src: string): { source: string; blocks: string[] 
         else {
           const tag = m![1].toLowerCase();
           const VOID = /^(br|hr|img|input|meta|link|source|area|base|col|embed|param|track|wbr)$/;
-          const opens = (x: string) => (x.match(new RegExp('<' + tag + '(?=[\\s>/])', 'gi')) ?? []).length;
-          const closes = (x: string) => (x.match(new RegExp('</' + tag + '\\s*>', 'gi')) ?? []).length;
+          const opens = (x: string) => (x.match(/<[a-zA-Z][\w-]*(?=[\s>/])/g) ?? []).filter(o => o.slice(1).toLowerCase() === tag).length;
+          const closes = (x: string) => (x.match(/<\/[a-zA-Z][\w-]*\s*>/g) ?? []).filter(c => c.slice(2, -1).trimEnd().toLowerCase() === tag).length;
           if (!VOID.test(tag) && !/\/>\s*$/.test(t)) {
             let bal = 0; end = i;
             for (; end < lines.length; end++) { bal += opens(lines[end]) - closes(lines[end]); if (bal <= 0) break; }

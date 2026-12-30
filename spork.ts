@@ -8,7 +8,7 @@ import { dlopen, FFIType, suffix } from 'bun:ffi';
 import { resolve, dirname, basename, join } from 'node:path';
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, copyFileSync, readdirSync, statSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
-import { genPwa } from './core/emitter_web';
+import { genPwa, WS_PLACEHOLDER } from './core/emitter_web';
 import { tmpdir } from 'node:os';
 import { load, detectTarget, isVisual, compileVisual } from './core/spork_core';
 import { emitJs } from './core/emitter_js';
@@ -25,11 +25,11 @@ const USO = `uso:
 
 function die(msg: string): never { console.error(msg); process.exit(1); }
 
-function compile(file: string): string {
+function compile(file: string, wasmPkg?: any): string {
   const source = readFileSync(file, 'utf8');
   const errors: string[] = [], warnings: string[] = [];
   const body = load(file, new Set([file]), errors, warnings, false);
-  const r = errors.length ? null : emitJs({ type: 'Program', body } as any, { cwd: dirname(file) });
+  const r = errors.length ? null : emitJs({ type: 'Program', body } as any, { cwd: dirname(file), wasmPkg });
   for (const w of [...warnings, ...(r?.warnings ?? [])]) console.error('aviso: ' + w);
   const all = [...errors, ...(r?.errors ?? [])];
   if (all.length || !r) die(`errores en ${basename(file)}:\n  ` + all.join('\n  '));
@@ -42,8 +42,7 @@ function compilePage(file: string) {
   try { r = compileVisual(file); } catch (e) { die(`errores en ${basename(file)}:\n  ` + (e as Error).message); }
   for (const w of r.warnings) console.error('aviso: ' + w);
   if (r.errors.length) die(`errores en ${basename(file)}:\n  ` + r.errors.join('\n  '));
-  if (r.backend) die('spork-bun todavía no admite bun{} / python{} en apps web');
-  return { html: `${r.html}\n<!-- generado por spork-bun desde ${basename(file)} -->\n`, meta: r.meta };
+  return { html: `${r.html}\n<!-- generado por spork-bun desde ${basename(file)} -->\n`, meta: r.meta, backend: r.backend as string | null };
 }
 
 /** Icono de la ventana: el de `# @icon` o, si no, <nombre>.ico/.png o icon.ico/.png junto al .spk. */
@@ -87,10 +86,21 @@ function wasmKind(source: string): 'inline' | 'module' | null {
 
 /** Ejecuta spork-wasm.js (junto a sporkc.exe o junto a spork.ts) con el bun del PATH. */
 async function wasmHelper(...args: string[]): Promise<number> {
-  const helper = [dirname(process.execPath), import.meta.dir].map(d => join(d, 'spork-wasm.js')).find(f => existsSync(f));
+  // Va aparte del exe: se busca listando la carpeta (con existsSync el compilador pide meterlo dentro, y bun necesita el fichero en disco).
+  const helper = [dirname(process.execPath), import.meta.dir].filter(d => existsSync(d) && readdirSync(d).includes('spork-wasm.js')).map(d => join(d, 'spork-wasm.js'))[0];
   if (!helper) die('para wasm falta spork-wasm.js junto a sporkc.exe');
   const bun = Bun.which('bun') ?? die('para wasm hace falta bun en el PATH');
   return await Bun.spawn([bun, helper, ...args], { stdio: ['inherit', 'inherit', 'inherit'] }).exited;
+}
+
+/** wasm{} de consola: compila (o reutiliza) el paquete en assets/ y devuelve sus ficheros y funciones. */
+async function wasmPackage(file: string) {
+  const tmp = join(tmpdir(), `spork_pkg_${process.pid}.json`);
+  const rc = await wasmHelper('pkg', file, tmp);
+  if (rc !== 0 || !existsSync(tmp)) process.exit(rc || 1);
+  const pkg = JSON.parse(readFileSync(tmp, 'utf8'));
+  rmSync(tmp, { force: true });
+  return pkg;
 }
 
 /** La página de una app con wasm{}: la compila el ayudante y la devuelve en un fichero temporal. */
@@ -202,6 +212,40 @@ function writePwa(file: string, page: ReturnType<typeof compilePage>): string {
   return dir;
 }
 
+/** Escribe <nombre>.backend.ts (bun{} / python{}). Se cierra solo si desaparece el sporkc que lo arrancó. */
+function writeBackend(file: string, code: string, port: number): string {
+  const out = file.replace(/\.spk$/i, '') + '.backend.ts';
+  if (existsSync(out) && !readFileSync(out, 'utf8').startsWith('// backend generado por spork'))
+    die(`${out} ya existe y no lo generó spork-bun: no lo sobrescribo`);
+  writeFileSync(out, code.replace('Bun.env.SPORK_WS_PORT ?? 0', `Bun.env.SPORK_WS_PORT ?? ${port}`)
+    + `\nif (Bun.env.SPORK_PARENT) setInterval(() => { try { process.kill(Number(Bun.env.SPORK_PARENT), 0); } catch { process.exit(0); } }, 1000);\n`);
+  return out;
+}
+
+/** Puerto libre elegido aquí, para escribirlo en la página antes de abrirla. */
+function freePort(): number {
+  const s = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+  const port = s.port;
+  s.stop(true);
+  return port;
+}
+
+/** Arranca el backend y espera a que escuche. --install=fallback: los paquetes npm que falten se bajan solos. */
+async function startBackend(script: string, port: number) {
+  const bun = Bun.which('bun') ?? die('para bun{} / python{} hace falta bun en el PATH');
+  const child = Bun.spawn([bun, '--install=fallback', script], {
+    cwd: dirname(script), stdio: ['inherit', 'inherit', 'inherit'],
+    env: { ...process.env, SPORK_WS_PORT: String(port), SPORK_PARENT: String(process.pid) },
+  });
+  for (let i = 0; i < 1200; i++) {
+    if (child.exitCode !== null) die('el backend se cerró al arrancar');
+    try { (await Bun.connect({ hostname: '127.0.0.1', port, socket: { data() {} } })).end(); return child; }
+    catch { await Bun.sleep(100); }
+  }
+  child.kill();
+  return die('el backend no ha arrancado en 2 minutos');
+}
+
 /** No pisa un .js escrito a mano: solo sobrescribe los que generó spork-bun. */
 function save(out: string, code: string): void {
   if (existsSync(out) && !readFileSync(out, 'utf8').startsWith(MARK))
@@ -219,7 +263,12 @@ if (!existsSync(file)) die('no encontrado: ' + file);
 const source = readFileSync(file, 'utf8');
 const wasm = wasmKind(source);
 const visual = isVisual(source, dirname(file));
-if (wasm === 'module' || (wasm && !visual)) process.exit(await wasmHelper('run', file));
+// wasm{} en un programa de consola: el ayudante compila el paquete y el resto se traduce aquí como cualquier programa.
+const consoleWasm = wasm === 'inline' && !visual && /^[ \t]*wasm[ \t]*\{(?![ \t]*use\b)/m.test(source.replace(/^[ \t]*#.*$/gm, ''));
+// wasmc{}: el fichero es solo el Rust de un .wasm puro; sale en assets/.
+const code = source.replace(/^[ \t]*#.*$/gm, '');
+if (!visual && /^[ \t]*wasmc[ \t]*\{/m.test(code) && !/^[ \t]*(wasm|wasi)[ \t]*\{/m.test(code)) process.exit(await wasmHelper('wasmc', file));
+if (wasm === 'module' || (wasm && !visual && !consoleWasm)) process.exit(await wasmHelper('run', file));
 const target = detectTarget(source);
 if (target === 'pwa' && !visual) die('#@pwa necesita una app visual (app / page)');
 if (target !== 'bun' && target !== 'pwa') die(`spork-bun solo genera JavaScript para Bun (la cabecera pide "${target}")`);
@@ -233,6 +282,13 @@ if (visual) {
   if (i < 0 && existsSync(out) && !readFileSync(out, 'utf8').includes('<!-- generado por spork-bun'))
     out = file.replace(/\.spk$/i, '.bun.html');
   const page = wasm ? await wasmPage(file) : compilePage(file);
+  let backendFile = '', port = 0;
+  if (page.backend) {
+    if (target === 'pwa') die('una PWA no puede llevar bun{} / python{}: en el móvil no hay servidor que los ejecute');
+    port = cmd === 'run' ? freePort() : 3200 + Number(Bun.hash(page.meta.title) % 700n);
+    page.html = page.html.replace(`window.__bunPort = ${WS_PLACEHOLDER}`, `window.__bunPort = ${port}`);
+    backendFile = writeBackend(file, page.backend, port);
+  }
   if (target === 'pwa') {
     const dir = writePwa(file, page);
     console.log('PWA en ' + dir);
@@ -241,23 +297,35 @@ if (visual) {
     process.exit(await Bun.spawn([Bun.which('bun') ?? die('para servir la PWA hace falta bun en el PATH'), join(dir, 'server.ts'), ...extra], { stdio: ['inherit', 'inherit', 'inherit'] }).exited);
   }
   writeFileSync(out, page.html);
-  if (wasm) writeServer(file, out);
-  if (cmd === 'build') console.log(out);
-  else {
+  // on_wasm_ready o un .wasm aparte: la página necesita http, no vale abrirla como fichero.
+  if (wasm || /\bon_wasm_ready\b|["'][^"'\n]*\.wasm["']/.test(source)) writeServer(file, out);
+  if (cmd === 'build') {
+    console.log(out);
+    if (backendFile) console.log(`backend: bun --install=fallback ${basename(backendFile)}  (déjalo en marcha mientras usas la página)`);
+  } else {
+    const child = backendFile ? await startBackend(backendFile, port) : null;
     const { title, windowW, windowH, icon } = page.meta;
     const rc = openWindow(page.html, { title, width: windowW, height: windowH, dir: dirname(file), icon: findIcon(file, icon) });
-    process.exit(rc ?? await Bun.spawn(open(out), { stdio: ['inherit', 'inherit', 'inherit'] }).exited);
+    let code = rc;
+    if (code === null) {
+      const viewer = open(out);
+      code = await Bun.spawn(viewer, { stdio: ['inherit', 'inherit', 'inherit'] }).exited;
+      // el navegador se suelta enseguida: el backend sigue hasta Ctrl+C
+      if (child && /^(cmd|xdg-open)$/.test(viewer[0]!)) { console.log('Ctrl+C para cerrar el backend'); await child.exited; }
+    }
+    child?.kill();
+    process.exit(code);
   }
 } else if (cmd === 'build') {
   const i = args.indexOf('-o');
   if (i >= 0) out = resolve(args[i + 1] ?? die(USO));
   if (out === file) die('la salida no puede ser el propio .spk');
-  save(out, compile(file));
+  save(out, compile(file, consoleWasm ? await wasmPackage(file) : undefined));
   console.log(out);
 } else {
-  save(out, compile(file));
+  save(out, compile(file, consoleWasm ? await wasmPackage(file) : undefined));
   // Con AOT (bun compile) el .exe no trae la línea de comandos de Bun: se usa el bun del PATH.
   // Sin AOT (bun build --compile) y sin bun instalado, BUN_BE_BUN=1 hace que el propio .exe actúe como Bun.
-  const p = Bun.spawn([Bun.which('bun') ?? process.execPath, 'run', out, ...args], { stdio: ['inherit', 'inherit', 'inherit'], env: { ...process.env, BUN_BE_BUN: '1' } });
+  const p = Bun.spawn([Bun.which('bun') ?? process.execPath, '--install=fallback', 'run', out, ...args], { stdio: ['inherit', 'inherit', 'inherit'], env: { ...process.env, BUN_BE_BUN: '1' } });
   process.exit(await p.exited);
 }

@@ -1,4 +1,4 @@
-#@cc
+
 r = range(1, 11)
 print(length(r))
 print(first(r))

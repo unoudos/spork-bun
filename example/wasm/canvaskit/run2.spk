@@ -4,13 +4,13 @@ js {
   (async () => {
     await new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'canvaskit.js';
+      s.src = 'assets/canvaskit.js';
       s.onload = resolve;
       s.onerror = reject;
       document.head.appendChild(s);
     });
     // CanvasKitInit carga canvaskit.wasm internamente via locateFile
-    window.ck = await CanvasKitInit({ locateFile: f => './' + f });
+    window.ck = await CanvasKitInit({ locateFile: f => './assets/' + f });
     window.__spkWasmReady = true;
     window.dispatchEvent(new Event('spork-wasm-ready'));
   })();

@@ -7,9 +7,10 @@
 //   bun spork-wasm.js html archivo.spk salida.json   app visual con wasm{}/wasmc{}: compila y deja {html, meta}
 //   bun spork-wasm.js run  archivo.spk               módulos #@wasm y demás
 // El .wasm queda en assets/ y wasm_out se borra al terminar bien.
-import { compileVisual, ensureWasmPkg, main } from './spork';
+import { compileVisual, ensureWasmPkg, copyWasmPkgTo, main } from './spork';
+import { compileWasmc } from './spork_rs';
 import { resolve, join, dirname, basename } from 'node:path';
-import { writeFileSync, readFileSync, existsSync, statSync, mkdirSync, copyFileSync, rmSync, utimesSync } from 'node:fs';
+import { writeFileSync, readFileSync, readdirSync, existsSync, statSync, mkdirSync, copyFileSync, rmSync, utimesSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 const [mode, file, out] = process.argv.slice(2);
@@ -47,7 +48,8 @@ const now = new Date();
 
 /** Si el Rust no ha cambiado se aprovecha lo ya compilado, aunque el .spk sea más nuevo. */
 function reuse(): void {
-  const pkg = [`${name}.js`, `${name}_bg.wasm`];
+  const crate = name.replace(/-/g, '_');   // wasm-pack nombra así el paquete
+  const pkg = [`${crate}.js`, `${crate}_bg.wasm`];
   const inAssets = pkg.map(f => join(dir, 'assets', f));
   const wasmc = [`${name}_wasmc.wasm`, `${name}_wasmc.wasm.json`].map(f => join(dir, f));
   const built = [...inAssets, ...wasmc].filter(f => existsSync(f));
@@ -80,8 +82,41 @@ if (mode === 'html' && file && out) {
   const r = await compileVisual(abs);
   for (const w of r.warnings) console.error('aviso: ' + w);
   if (r.errors.length) { console.error(r.errors.join('\n')); process.exit(1); }
-  if (r.backend) { console.error('spork-bun todavía no admite bun{} / python{} en apps web'); process.exit(1); }
-  writeFileSync(out, JSON.stringify({ html: r.html, meta: r.meta }));
+  // state_load { } usa las funciones del wasm: que espere a que cargue, y al cargar se repinta lo que las llama.
+  const html = r.html
+    .replace(/\(async\s*\(\)\s*=>\s*\{\s*try\s*\{(?=(?:(?!\(async)[\s\S])*?\[state_load\])/g, m => `${m}await window.__spkWasmReady;`)
+    .replace('window.__spkWasmIsReady=true;', m => `${m}window.Spork&&Spork.refresh&&Spork.refresh();`);
+  writeFileSync(out, JSON.stringify({ html, meta: r.meta, backend: r.backend }));
+  remember();
+  cleanup();
+  process.exit(0);
+}
+if (mode === 'wasmc' && file) {   // fichero wasmc{}: .wasm puro (sin wasm-bindgen) en assets/
+  const built = abs.replace(/\.spk$/i, '.wasm'), dest = join(dir, 'assets', basename(built));
+  rmSync(built, { force: true });
+  await compileWasmc(basename(abs), dir);
+  if (!existsSync(built)) process.exit(1);
+  mkdirSync(join(dir, 'assets'), { recursive: true });
+  for (const ext of ['', '.json', '.js']) if (existsSync(built + ext)) { copyFileSync(built + ext, dest + ext); rmSync(built + ext); }
+  console.log(dest);
+  rmSync(join(dir, 'wasmc_out'), { recursive: true, force: true });
+  cleanup();
+  process.exit(0);
+}
+if (mode === 'pkg' && file && out) {
+  reuse();
+  if (!await ensureWasmPkg(abs, source)) process.exit(1);
+  if (!copyWasmPkgTo(abs, source, join(dir, 'assets'))) { console.error('no se generó el paquete wasm'); process.exit(1); }
+  const info = join(dir, 'assets', `${name}.pkg.json`), pkg = join(wasmOut, 'pkg');
+  const wasm = readdirSync(pkg).find(f => f.endsWith('_bg.wasm'))!, js = wasm.replace(/_bg\.wasm$/, '.js'), dts = join(pkg, js.replace(/js$/, 'd.ts'));
+  if (existsSync(dts)) {   // recién compilado: se apuntan las funciones y sus parámetros i64/u64
+    const fns: Record<string, boolean[]> = {};
+    for (const m of readFileSync(dts, 'utf8').matchAll(/^export function (\w+)\((.*?)\):/gm))
+      if (m[1] !== 'initSync') fns[m[1]!] = m[2] ? m[2].split(',').map(p => /\bbigint\b/.test(p)) : [];
+    writeFileSync(info, JSON.stringify({ js, wasm, fns }));
+  }
+  if (!existsSync(info)) { console.error(`falta ${info}: borra la carpeta assets y vuelve a ejecutar`); process.exit(1); }
+  writeFileSync(out, readFileSync(info, 'utf8'));
   remember();
   cleanup();
   process.exit(0);

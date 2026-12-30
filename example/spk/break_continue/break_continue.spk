@@ -1,4 +1,3 @@
-#@cc
 # 18_break_continue.spk — break y continue en bucles
 
 # break en while — para en i=5, imprime 0..4

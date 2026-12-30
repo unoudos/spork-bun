@@ -1,4 +1,4 @@
-#@cc
+
 # 31_index_compound.spk — IndexAssign con operadores compuestos
 
 arr = [10, 20, 30, 40, 50]

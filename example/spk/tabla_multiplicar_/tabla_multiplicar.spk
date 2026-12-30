@@ -1,4 +1,4 @@
-#@cc
+
 # Tabla de multiplicar
 
 def tabla(n) {

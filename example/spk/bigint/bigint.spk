@@ -1,4 +1,3 @@
-#@cc
 # 15_bigint.spk — Regresión: BigInt auto-cast en operaciones aritméticas
 
 # bigint(var) * literal entero

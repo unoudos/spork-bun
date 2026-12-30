@@ -379,7 +379,7 @@ export function tokenize(code: string): Token[] {
             raw += code[i]; i++;
           }
           if (i < len) i++;
-          tokens.push({ type: 'RAW_JS', value: raw, line });
+          tokens.push({ type: 'RAW_JS', value: __jsKw === 13 ? `/*@@OWR@@*/${raw}\n/*@@OWR_END@@*/` : raw, line });
           continue;
         }
       }

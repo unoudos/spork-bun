@@ -1,4 +1,4 @@
-#@cc
+
 # 38_recursion_mutual.spk — Recursión y casos límite
 
 # Fibonacci iterativo (evita el cuelgue del recursivo exponencial)

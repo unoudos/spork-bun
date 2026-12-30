@@ -1,4 +1,4 @@
-#@cc
+
 # Test del grupo A: bitwise, predicados numéricos, array/hash utils,
 # strings adicionales, debug, y closures de orden superior (call, invoke,
 # partial, compose, pipe, each_with_index, each_slice, group_by_key,

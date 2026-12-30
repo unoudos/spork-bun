@@ -1,4 +1,3 @@
-#@cc
 dia = "lunes"
 
 case dia {

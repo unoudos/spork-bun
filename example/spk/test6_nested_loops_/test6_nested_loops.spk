@@ -1,4 +1,4 @@
-#@cc
+
 # TEST 6 — loops anidados + hoisting en varios niveles a la vez
 # Qué prueba: "etiqueta" se asigna dentro de un if/elif/else que está
 # DENTRO de un for que está DENTRO de otro for — varios niveles de

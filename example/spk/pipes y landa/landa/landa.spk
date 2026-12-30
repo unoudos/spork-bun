@@ -1,4 +1,4 @@
-#@cc
+
 # Lambdas y funciones de orden superior
 doble   = -> {x} { x * 2 }
 cuadrado = -> {x} { x ** 2 }

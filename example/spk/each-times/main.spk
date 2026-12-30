@@ -1,4 +1,4 @@
-#@cc
+
 ## prueba de each y times
 
 [10, 20, 30].each {|x| print(x) }

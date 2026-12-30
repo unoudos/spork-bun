@@ -1,4 +1,4 @@
-#@cc
+
 #Función que suma dos números
 def sumador(a,b){
 resultado = a + b

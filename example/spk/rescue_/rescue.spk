@@ -1,4 +1,4 @@
-#@cc
+
 try {
   x = 10 / 2
   print("resultado: #{x}")

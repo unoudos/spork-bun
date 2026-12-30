@@ -1,4 +1,4 @@
-#@cc
+
 l = input("escribe algo:\n")
 i = len(l)
 

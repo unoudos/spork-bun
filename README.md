@@ -17,6 +17,7 @@ Compilador de **Spork** (`.spk`) a **JavaScript para Bun**. Con un solo comando,
 | Ventana propia | `spkui.dll` junto a `sporkc.exe` (si no, se usa `spk.exe` o el navegador) |
 | `wasm { }`, `wasmc { }`, `#@wasm` | Rust, `wasm-pack` y `spork-wasm.js` junto a `sporkc.exe` |
 | `#@pwa-and` | `adb` (platform-tools de Android) |
+| `python { }` | [uv](https://docs.astral.sh/uv/) |
 
 ## Instalación (Windows)
 
@@ -45,12 +46,13 @@ sporkc build archivo.spk -o salida.js    # con otro nombre
 | Programa de consola | `archivo.js` |
 | Con `app` / `page` | `archivo.html` (o `archivo.bun.html` si ya hay un `.html` escrito a mano) |
 | Con `wasm { }` o `wasmc { }` | además `assets\` y `archivo_server.ts` |
+| Con `bun { }` o `python { }` en una app | además `archivo.backend.ts`, que se arranca solo con `run` |
 | `#@pwa` | carpeta `archivo_pwa\` y la sirve en `localhost` |
 | `#@pwa-and` | lo mismo, y la abre en el móvil o emulador |
 
 ## Límites conocidos
 
-- Las apps con `bun { }` o `python { }` todavía no se compilan.
+- Las PWA no admiten `bun { }` ni `python { }`: en el móvil no hay servidor que los ejecute.
 - Solo cabeceras de Bun y PWA: `#@kt`, `#@rs`, `#@wasi`... dan error.
 - Los gráficos cargan Chart.js de internet.
 - El wasm solo se recompila si cambia el código Rust (`wasm`, `wasmc`, `@crate`).

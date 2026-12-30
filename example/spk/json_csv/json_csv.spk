@@ -1,4 +1,4 @@
-#@cc
+
 datos = { nombre: "Ana", edad: 30, ciudad: "Madrid" }
 json_str = to_json(datos)
 print(json_str)

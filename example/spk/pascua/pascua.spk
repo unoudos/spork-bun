@@ -1,4 +1,4 @@
-#@cc
+
 def pascua(year) {
     c = year // 100
     n = year - 19 * (year // 19)

@@ -1,4 +1,3 @@
-#@cc
 
 def fib(n) {
   if n < 3 {

@@ -136,3 +136,48 @@ Deja la consola abierta hasta que esté instalada. Después debería abrirse sin
 - Comprueba que el móvil se ve con `adb devices`: tiene que salir `device`.
 - Para repetir sin recompilar: `bun contador_pwa\server.ts --android`.
 - Con `#@pwa` solo se genera y se sirve en el PC. Para compartirla, sube la carpeta a una web con HTTPS (GitHub Pages sirve).
+
+## 8. Bun y Python con librerías
+
+En una app, `bun { }` y `python { }` corren en tu PC y se llaman con `await $backend.nombre(...)`.
+
+```spk
+# @title "Backend"
+import "gui"
+
+bun {
+  const ms = require('ms');
+  function duracion(n) { return ms(Number(n), { long: true }); }
+}
+
+python {
+  def numero(n):
+    import humanize
+    return humanize.intcomma(int(n))
+}
+
+app "Backend" {
+  page Inicio "/" {
+    state {
+      a = ""
+      b = ""
+    }
+    button "Bun" {
+      onClick: { a = await $backend.duracion(90000000) }
+    }
+    button "Python" {
+      onClick: { b = await $backend.numero(1234567) }
+    }
+    text "bun = #{a}"
+    text "python = #{b}"
+  }
+}
+```
+
+No hay que instalar nada a mano:
+
+- **npm:** basta el `require` o el `import`; Bun descarga lo que falte.
+- **Python:** `uv` instala lo que aparezca en los `import`. Si el paquete se llama distinto que el módulo, indícalo dentro del bloque con `# uv: pythonnet, otro-paquete` (entonces hay que ponerlos todos).
+
+La primera llamada tarda más, mientras se descargan.
+
