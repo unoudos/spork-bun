@@ -10,7 +10,9 @@ SUDO=""
 if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
 if tiene apt-get; then
-    instalar() { $SUDO apt-get install -y "$@" || { $SUDO apt-get update && $SUDO apt-get install -y "$@"; }; }
+    # Lock::Timeout: si Ubuntu está actualizando solo (unattended-upgrades), espera en vez de fallar
+    APT="apt-get -o DPkg::Lock::Timeout=600"
+    instalar() { $SUDO $APT install -y "$@" || { $SUDO $APT update && $SUDO $APT install -y "$@"; }; }
     CC_PKG=build-essential; ADB_PKG=adb
 elif tiene dnf; then
     instalar() { $SUDO dnf install -y "$@"; }
@@ -32,11 +34,13 @@ tiene xdg-open || instalar xdg-utils
 
 export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
-if tiene bun; then
-    echo "Bun $(bun --version): ya está (si es anterior a 1.5, ejecuta: bun upgrade)"
-else
+if ! tiene bun; then
     curl -fsSL https://bun.sh/install | bash
 fi
+# crea.sh usa "bun compile", que necesita la 1.5
+case "$(bun --version)" in
+    0.*|1.[0-4].*) bun upgrade ;;
+esac
 
 if [ "$1" != "min" ]; then
     tiene cc || instalar "$CC_PKG"
