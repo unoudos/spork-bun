@@ -12,11 +12,13 @@ def draw_dot() {
 }
 
 def on_increment() {
+    global count
     count = count + 1
     lbl.setText("Clicks: " + str(count))
 }
 
 def on_reset() {
+    global count
     count = 0
     lbl.setText("Clicks: " + str(count))
     turtle_clear()

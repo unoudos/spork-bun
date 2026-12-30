@@ -27,6 +27,7 @@ D_SATURNO = 38.0
 
 # ── setup — crea la escena ──────────────────────────────────────────────
 def setup() {
+    global anillos, estrellas, luna, sol
     camera.position.z = 50
     camera.position.y = 20
     camera.lookAt(0, 0, 0)
@@ -114,6 +115,7 @@ def setup() {
 
 # ── draw — animación ────────────────────────────────────────────────────
 def draw(delta) {
+    global tiempoTotal
     tiempoTotal = tiempoTotal + delta
 
     # Rotación del sol

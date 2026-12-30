@@ -4,6 +4,7 @@ import "three"
 cube = null
 
 def setup() {
+  global cube
   camera.position.set(0, 1.2, 3.5)
 
   light1 = DirectionalLight(0xffffff, 2.0)

@@ -10,6 +10,7 @@ y = 0.0
 angle = 0.0
 
 def setup() {
+  global cloud, geometry, positions
   camera.position.z = 8
   camera.position.y = 4
 
@@ -27,6 +28,7 @@ def setup() {
 }
 
 def draw() {
+  global angle, points, x, y
   i = 0
   while i < 400 {
     if points < maxPoints {

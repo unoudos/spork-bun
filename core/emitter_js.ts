@@ -270,6 +270,8 @@ class Emitter {
   userFns = new Set<string>();    // funciones y structs del usuario
   asyncFns = new Set<string>();
   globals = new Set<string>();    // variables de nivel superior
+  fnName = ''; inLib = false;
+  stateNames = new Set<string>(); // estado de la UI: una def lo modifica sin `global`
   scope: Scope = { locals: new Set(), fn: false };
   tmp = 0;
   cwd: string;
@@ -486,12 +488,26 @@ class Emitter {
   }
 
   /** `{ let a, b; ...cuerpo con return implícito }` */
-  fnBody(body: any[], params: Set<string>): string {
+  // En una `def`, lo que se asigna es local salvo `global x` (o estado de la UI). Los bloques { } y lambdas sí modifican lo de fuera.
+  fnBody(body: any[], params: Set<string>, isDef = false): string {
     const loops = new Set<string>();
-    const own = [...this.assignedNames(body, new Set(), loops)].filter(v => !params.has(v) && (!this.globals.has(v) || loops.has(v) || this.isLocalVarDecl(body, v)));
+    const shared = isDef ? new Set([...this.ownGlobals(body), ...this.stateNames]) : this.globals;
+    const own = [...this.assignedNames(body, new Set(), loops)].filter(v => !params.has(v) && (!shared.has(v) || loops.has(v) || this.isLocalVarDecl(body, v)));
+    // aviso: antes esto cambiaba la de fuera (las libs no avisan)
+    if (isDef && !this.inLib) for (const v of own) if (this.globals.has(v) && !loops.has(v) && !this.isLocalVarDecl(body, v))
+      this.warnings.push(`'${v}' es local en ${this.fnName}() y hay otra fuera: usa 'global ${v}' para cambiarla, o 'let ${v}'`);
     own.forEach(v => this.scope.locals.add(v));
     const decl = own.length ? `let ${own.map(san).join(', ')};\n` : '';
     return `{\n${ind(decl + this.stmts(this.injectReturn(body)))}\n}`;
+  }
+  /** Nombres de los `global` de esta función (sin entrar en otras def). */
+  ownGlobals(x: any, out: string[] = []): string[] {
+    if (!x || typeof x !== 'object') return out;
+    if (Array.isArray(x)) { for (const y of x) this.ownGlobals(y, out); return out; }
+    if (x.type === 'FunctionDef' || x.type === 'AsyncFunctionDef') return out;
+    if (x.type === 'GlobalDecl') out.push(...(x.vars ?? []));
+    for (const k in x) if (k !== 'line') this.ownGlobals(x[k], out);
+    return out;
   }
   isLocalVarDecl(body: any[], v: string): boolean { return body.some(s => s.type === 'LocalVar' && s.name === v); }
 
@@ -889,7 +905,8 @@ class Emitter {
     const locals = new Set<string>(); for (const p of n.params) locals.add(p.name);
     this.scope = { locals, fn: true }; this.awaits = 0;
     const params = this.params(n.params);
-    const body = this.fnBody(n.body, new Set(n.params.map((p: ParamDef) => p.name)));
+    this.fnName = n.name; this.inLib = !!n.__lib;
+    const body = this.fnBody(n.body, new Set(n.params.map((p: ParamDef) => p.name)), true);
     const isAsync = n.type === 'AsyncFunctionDef' || this.asyncFns.has(n.name) || this.awaits > 0;
     this.scope = saved.scope; this.awaits = saved.awaits;
     let out = `${isAsync ? 'async ' : ''}function ${san(n.name)}(${params}) ${body}`;
@@ -929,7 +946,7 @@ export function emitJs(ast: Node, opts: EmitOpts = {}): EmitResult & { frags: st
     findG(body);
     for (const g of gdecl) { em.globals.add(g); em.declared.add(g); if (em.web) em.topVars.add(san(g)); }
     em.prescan(body); em.countWrites(body); em.rootBody = body; em.markBlockLocals(body); body.forEach(b => em.topStmts.add(b));
-    (opts.globals ?? []).forEach(g => em.globals.add(g));
+    (opts.globals ?? []).forEach(g => { em.globals.add(g); em.stateNames.add(g); });
     const defs: string[] = [], inits: string[] = [];
     for (const s of body) {
       const code = em.stmt(s);

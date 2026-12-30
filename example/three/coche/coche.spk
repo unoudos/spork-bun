@@ -10,6 +10,7 @@ ruedas = []
 t = 0.0
 
 def setup() {
+  global coche_grupo
   # Entorno de estudio de exhibición (Fondo oscuro degradado)
   renderer.setClearColor(0x08090c)
   
@@ -150,6 +151,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   # El tiempo fluye para controlar las animaciones del escaparate
   t = t + delta * 0.8
 

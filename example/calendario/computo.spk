@@ -1,0 +1,15 @@
+# @title "Cómputo"
+import "calendario"
+
+anio = 2027
+
+app "Cómputo" {
+  page Inicio "/" {
+    h1("Calendario #{anio}")
+    p("Pascua: #{cal_larga(cal_pascua(anio))}")
+    p("Número áureo #{cal_numero_aureo(anio)} · epacta #{cal_epacta(anio)}")
+    for ev in cal_eventos(anio) {
+      if !ev.texto.startsWith("luna ") { p("#{cal_texto_local(ev.minuto)} — #{ev.texto}") }
+    }
+  }
+}

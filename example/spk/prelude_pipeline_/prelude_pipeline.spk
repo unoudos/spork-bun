@@ -7,6 +7,7 @@ ok  = 0
 err = 0
 
 def check(nombre, obtenido, esperado) {
+  global err, ok
   so = to_json(obtenido)
   se = to_json(esperado)
   if so == se {
@@ -21,6 +22,7 @@ def check(nombre, obtenido, esperado) {
 }
 
 def check_cerca(nombre, obtenido, esperado) {
+  global err, ok
   diff = obtenido - esperado
   if diff < 0 { diff = diff * -1 }
   if diff < 0.001 {

@@ -34,6 +34,21 @@ print(doble(21))
 
 El valor de la última expresión es lo que devuelve la función.
 
+### Variables locales y `global`
+
+Lo que asignas dentro de una `def` es **local**. Para cambiar una variable de fuera, decláralo:
+
+```spk
+total = 0
+
+def sumar(n) {
+  global total
+  total = total + n
+}
+```
+
+Leer una variable de fuera no necesita nada. El compilador avisa si una local tapa a otra de fuera. Ojo: `total += n` sin ningún `total = ...` en la función sigue cambiando la de fuera, y en una app las variables de estado se pueden modificar desde una `def` sin `global`.
+
 ## 3. Hashes y structs
 
 ```spk
@@ -90,6 +105,27 @@ Con varias `page`, se navega con `go("/ruta")`.
 
 ## 5. Gráficos
 
+Hay dos formas. Las dos usan Chart.js, así que necesitan internet.
+
+### Rápido: `plot`
+
+Se escribe como en matplotlib, sin `app` ni `page`:
+
+```spk
+import "plot"
+
+meses = ["Ene", "Feb", "Mar", "Abr"]
+ventas = [120, 190, 150, 220]
+
+plt.bar(meses, ventas)
+plt.title("Ventas")
+plt.show()
+```
+
+`sporkc run ventas.spk` genera `ventas.html` y lo abre. También hay `plt.plot` (líneas), `plt.scatter`, `plt.pie` y `plt.hist`.
+
+### Dentro de una app: `graphics`
+
 ```spk
 # @title "Ventas"
 
@@ -107,7 +143,7 @@ app "Ventas" {
 }
 ```
 
-Los tipos incluyen `line`, `bar` y `pie`. Hace falta internet para cargar Chart.js.
+Los tipos incluyen `line`, `bar` y `pie`.
 
 ## 6. Rust dentro de la app (wasm)
 
@@ -136,6 +172,12 @@ Deja la consola abierta hasta que esté instalada. Después debería abrirse sin
 - Comprueba que el móvil se ve con `adb devices`: tiene que salir `device`.
 - Para repetir sin recompilar: `bun contador_pwa\server.ts --android`.
 - Con `#@pwa` solo se genera y se sirve en el PC. Para compartirla, sube la carpeta a una web con HTTPS (GitHub Pages sirve).
+
+### Páginas `.html` / `.htv` / `.htx` (como en `spk`)
+
+Con `#@html`, `#@htv` o `#@htx` en la **primera línea**, `sporkc` genera lo mismo que `spk`: una página web en `nombre_html/nombre.html` (o `_htv`, `_htx`), con sus carpetas `assets/`, `img/`, `sound/` y `snd/`. Se abre con `spk nombre_htv\nombre.htv`. `#@htv` y `#@htx` abren la ventana (con `noopen` no); `#@html` solo genera la página (con `open` la abre). Con `single` (`#@html single`) sale un solo archivo, con las imágenes, sonidos y demás de esas carpetas dentro en base64 (pesa un 33 % más). Lo que se cargue de internet (`https://…`) sigue necesitando conexión.
+
+Las apps con `bun { }` o `python { }` necesitan `sporkc` para arrancar su backend.
 
 ## 8. Bun y Python con librerías
 

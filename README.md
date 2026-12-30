@@ -1,4 +1,5 @@
 # spork-bun
+Imaginate un lenguaje python/ruby like con {} para crear app js/html pues esa es la idea.
 
 Compilador de **Spork** (`.spk`) a **JavaScript para Bun**. Con un solo comando, `sporkc`, salen:
 
@@ -26,6 +27,7 @@ cd spork-bun
 .\crea.cmd
 copy sporkc.exe C:\spork\ -Force
 copy spork-wasm.js C:\spork\ -Force
+xcopy libs C:\spork\libs /E /I /Y
 ```
 
 `C:\spork` tiene que estar en el PATH.
@@ -53,7 +55,6 @@ sporkc build archivo.spk -o salida.js    # con otro nombre
 ## Límites conocidos
 
 - Las PWA no admiten `bun { }` ni `python { }`: en el móvil no hay servidor que los ejecute.
-- Solo cabeceras de Bun y PWA: `#@kt`, `#@rs`, `#@wasi`... dan error.
 - Los gráficos cargan Chart.js de internet.
 - El wasm solo se recompila si cambia el código Rust (`wasm`, `wasmc`, `@crate`).
 
@@ -63,7 +64,7 @@ sporkc build archivo.spk -o salida.js    # con otro nombre
 |---|---|
 | `spork.ts` | El comando `sporkc` |
 | `core\` | Lexer, parser y emisores de JavaScript y HTML |
-| `libs\` | Librerías `.spk` (q5, three, chartjs, sqlite...) |
+| `libs\` | Librerías `.spk` (calendario, q5, three, chartjs, sqlite...) |
 | `spork-wasm.js` | Ayudante para wasm: el compilador anterior empaquetado (generado) |
 | `wasm_entry.ts` | Fuente del ayudante y cómo regenerarlo |
 | `example\` | Ejemplos. No todos están probados con `spork-bun` |

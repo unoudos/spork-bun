@@ -187,6 +187,91 @@ function solidPng(size: number, color: string): Buffer {
     chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
+function pagePath(file: string, ext: string): string {
+  const name = basename(file).replace(/\.spk$/i, '');
+  return join(dirname(file), `${name}_${ext}`, `${name}.${ext}`);
+}
+
+/** Las carpetas de recursos van con la página, igual que hace spk. */
+function copyProgramAssets(file: string, dest: string): void {
+  if (resolve(dest) === dirname(file)) return;
+  for (const sub of ['assets', 'img', 'sound', 'snd']) {
+    const from = join(dirname(file), sub);
+    if (existsSync(from)) cpSync(from, join(dest, sub), { recursive: true });
+  }
+}
+
+// «single»: el código que, dentro de la página, cambia cada ruta de un recurso por su data: URL.
+const SINGLE_RUNTIME = String.raw`(function(A){
+  var base = location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+  function r(u) {
+    if (typeof u !== 'string' && !(u instanceof URL)) return u;
+    var k = String(u);
+    if (k.slice(0, 5) === 'data:' || k.slice(0, 5) === 'blob:') return u;
+    if (k.indexOf(base) === 0) k = k.slice(base.length);
+    k = k.replace(/[?#].*$/, '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+    try { k = decodeURIComponent(k); } catch (e) {}
+    return Object.prototype.hasOwnProperty.call(A, k) ? A[k] : u;
+  }
+  [[window.HTMLImageElement, 'src'], [window.HTMLMediaElement, 'src'], [window.HTMLSourceElement, 'src'], [window.HTMLVideoElement, 'poster']].forEach(function (x) {
+    var d = x[0] && Object.getOwnPropertyDescriptor(x[0].prototype, x[1]);
+    if (d && d.set) Object.defineProperty(x[0].prototype, x[1], { configurable: true, enumerable: true, get: d.get, set: function (v) { d.set.call(this, r(v)); } });
+  });
+  var sa = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (n, v) { return sa.call(this, n, n === 'src' || n === 'poster' ? r(v) : v); };
+  var Au = window.Audio;
+  if (Au) { window.Audio = function (u) { return u === undefined ? new Au() : new Au(r(u)); }; window.Audio.prototype = Au.prototype; }
+  var f = window.fetch;
+  if (f) window.fetch = function (u, o) { return f.call(window, r(u), o); };
+  var op = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) { var a = Array.prototype.slice.call(arguments); a[1] = r(u); return op.apply(this, a); };
+  // lo que entra como HTML (<img src="assets/...">) no pasa por los setters
+  function fix(e) {
+    if (e.nodeType !== 1) return;
+    var l = [e].concat(Array.prototype.slice.call(e.querySelectorAll('[src],[poster]')));
+    l.forEach(function (n) {
+      if (n.tagName === 'SCRIPT') return;
+      ['src', 'poster'].forEach(function (a) { var v = n.getAttribute(a); if (v && r(v) !== v) sa.call(n, a, r(v)); });
+    });
+  }
+  new MutationObserver(function (m) { m.forEach(function (x) { if (x.type === 'attributes') fix(x.target); else x.addedNodes.forEach(fix); }); })
+    .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'poster'] });
+  fix(document.documentElement);
+})`;
+
+const MIME: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm',
+  json: 'application/json', txt: 'text/plain', csv: 'text/csv', js: 'text/javascript', css: 'text/css', wasm: 'application/wasm',
+  ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2', glb: 'model/gltf-binary', gltf: 'model/gltf+json',
+};
+
+/** «single» (como en spk): assets/, img/, sound/ y snd/ viajan dentro de la página, en base64. */
+function embedAssets(file: string, html: string): string {
+  const assets: Record<string, string> = {};
+  let total = 0;
+  for (const sub of ['assets', 'img', 'sound', 'snd']) {
+    const root = join(dirname(file), sub);
+    if (!existsSync(root)) continue;
+    for (const f of readdirSync(root, { recursive: true }) as string[]) {
+      const path = join(root, f);
+      if (!statSync(path).isFile()) continue;
+      const data = readFileSync(path);
+      total += data.length;
+      const type = MIME[f.slice(f.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+      assets[`${sub}/${f.replace(/\\/g, '/')}`] = `data:${type};base64,${data.toString('base64')}`;
+    }
+  }
+  const n = Object.keys(assets).length;
+  if (!n) return html;
+  console.error(`archivo único: ${n} recursos incrustados (${(total * 4 / 3 / 1048576).toFixed(1)} MB en base64)`);
+  // url(assets/…) en estilos: se cambia aquí, el navegador no deja interceptarlo
+  html = html.replace(/url\((["']?)(?:\.\/)?((?:assets|img|sound|snd)\/[^"')]+)\1\)/g, (all, q, k) => assets[k] ? `url(${q}${assets[k]}${q})` : all);
+  const tag = `<script>${SINGLE_RUNTIME}(${JSON.stringify(assets).replace(/<\//g, '<\\/')});</script>\n`;
+  // lo primero de <head>, para que esté antes que cualquier elemento o script
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, h => `${h}\n${tag}`) : tag + html;
+}
+
 /** #@pwa: carpeta <nombre>_pwa/ con index.html, manifest.json, sw.js, icono, assets/ (wasm incluido) y server.ts. */
 function writePwa(file: string, page: ReturnType<typeof compilePage>): string {
   const dir = file.replace(/\.spk$/i, '') + '_pwa';
@@ -262,7 +347,11 @@ if (!existsSync(file)) die('no encontrado: ' + file);
 
 const source = readFileSync(file, 'utf8');
 const wasm = wasmKind(source);
-const visual = isVisual(source, dirname(file));
+// #@html / #@htv / #@htx (primera línea): como en spk, sale una página web en <nombre>_html/<nombre>.html (o _htv, _htx).
+// .htv y .htx se abren en una ventana (salvo «noopen»); .html solo se genera (salvo «open»).
+const firstLine = source.split('\n', 1)[0]!;
+const pageExt = /^\uFEFF?#[ \t]*@(html|htv|htx)\b/i.exec(firstLine)?.[1]?.toLowerCase();
+const visual = !!pageExt || isVisual(source, dirname(file));
 // wasm{} en un programa de consola: el ayudante compila el paquete y el resto se traduce aquí como cualquier programa.
 const consoleWasm = wasm === 'inline' && !visual && /^[ \t]*wasm[ \t]*\{(?![ \t]*use\b)/m.test(source.replace(/^[ \t]*#.*$/gm, ''));
 // wasmc{}: el fichero es solo el Rust de un .wasm puro; sale en assets/.
@@ -278,8 +367,10 @@ if (visual) {
   const i = args.indexOf('-o');
   if (cmd === 'build' && i >= 0) out = resolve(args[i + 1] ?? die(USO));
   if (out === file) die('la salida no puede ser el propio .spk');
+  const named = cmd === 'build' && i >= 0;
+  if (pageExt && !named) out = pagePath(file, pageExt);
   // Si ya hay un .html que no es nuestro, se deja como está y se escribe al lado.
-  if (i < 0 && existsSync(out) && !readFileSync(out, 'utf8').includes('<!-- generado por spork-bun'))
+  if (!pageExt && i < 0 && existsSync(out) && !readFileSync(out, 'utf8').includes('<!-- generado por spork-bun'))
     out = file.replace(/\.spk$/i, '.bun.html');
   const page = wasm ? await wasmPage(file) : compilePage(file);
   let backendFile = '', port = 0;
@@ -296,12 +387,20 @@ if (visual) {
     const extra = /^#[ \t]*@pwa-and\b/m.test(source) ? ['--android'] : [];
     process.exit(await Bun.spawn([Bun.which('bun') ?? die('para servir la PWA hace falta bun en el PATH'), join(dir, 'server.ts'), ...extra], { stdio: ['inherit', 'inherit', 'inherit'] }).exited);
   }
+  if (pageExt) {
+    mkdirSync(dirname(out), { recursive: true });
+    if (/\ssingle(\s|$)/.test(firstLine)) page.html = embedAssets(file, page.html);
+    else copyProgramAssets(file, dirname(out));
+    if (backendFile) console.error(`aviso: lleva bun{} / python{}: «spk ${basename(out)}» no arranca ese backend; ábrelo con sporkc`);
+  }
   writeFileSync(out, page.html);
   // on_wasm_ready o un .wasm aparte: la página necesita http, no vale abrirla como fichero.
-  if (wasm || /\bon_wasm_ready\b|["'][^"'\n]*\.wasm["']/.test(source)) writeServer(file, out);
+  if (wasm || /\bon_wasm_ready\b|["'][^"'\n]*\.wasm["']/.test(source)) writeServer(file, out, pageExt ? join(dirname(out), 'server.ts') : undefined);
   if (cmd === 'build') {
     console.log(out);
     if (backendFile) console.log(`backend: bun --install=fallback ${basename(backendFile)}  (déjalo en marcha mientras usas la página)`);
+  } else if (pageExt && (pageExt === 'html' ? !/\bopen\b/.test(firstLine) : /\bnoopen\b/.test(firstLine))) {
+    console.log(out);
   } else {
     const child = backendFile ? await startBackend(backendFile, port) : null;
     const { title, windowW, windowH, icon } = page.meta;

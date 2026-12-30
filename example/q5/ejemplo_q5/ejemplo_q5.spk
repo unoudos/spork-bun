@@ -38,6 +38,7 @@ def mousePressed() {
 }
 
 def keyPressed() {
+  global angle
   if key == " " { angle = 0.0 }
   if keyCode == UP_ARROW { frameRate(frameRate() + 10) }
   if keyCode == DOWN_ARROW { frameRate(frameRate() - 10) }

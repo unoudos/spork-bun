@@ -65,6 +65,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   # Flujo del tiempo que controla la velocidad de la mutación
   t = t + delta * 1.2
 

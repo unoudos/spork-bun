@@ -11,6 +11,7 @@ grupo_manzana = null
 t = 0.0
 
 def setup() {
+  global grupo_manzana, manzana_mesh, tallo_mesh
   # Fondo de estudio fotográfico suave
   renderer.setClearColor(0x0a0b0d)
   
@@ -101,6 +102,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   # Movimiento pausado de exhibición de museo
   t = t + delta * 0.4
 

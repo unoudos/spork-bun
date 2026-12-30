@@ -9,7 +9,7 @@ setHost({
   exists: (p) => existsSync(p),
   transform: (code, loader) => new Bun.Transpiler({ loader }).transformSync(code),
   path,
-  libDirs: [path.join(import.meta.dir, 'core'), path.dirname(process.execPath)],   // core/libs, o libs/ junto a sporkc.exe
+  libDirs: [path.join(import.meta.dir, 'core'), import.meta.dir, path.dirname(process.execPath)],   // core/libs, libs/, o libs/ junto a sporkc.exe
   sporkDir: import.meta.dir,
   cwd: process.cwd(),
   stderr: (s) => { process.stderr.write(s); },

@@ -61,6 +61,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   # El tiempo fluye de forma constante acelerada por el loop automático de Spork
   t = t + delta * 1.5
 

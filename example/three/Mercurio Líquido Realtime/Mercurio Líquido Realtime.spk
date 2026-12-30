@@ -15,6 +15,7 @@ SEGMENTOS = 24
 TOTAL_NODOS = TOTAL_ANILLOS * SEGMENTOS
 
 def setup() {
+  global luz_faro
   # Fondo gris oscuro profundo de estudio fotográfico (no negro puro, para dar contraste)
   renderer.setClearColor(0x0a0a0f)
   
@@ -68,6 +69,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   # Movimiento del tiempo ralentizado para dar sensación de masa líquida pesada
   t = t + delta * 1.1
 

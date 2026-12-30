@@ -30,6 +30,7 @@ def setup() {
 }
 
 def draw() {
+  global tiempo
   # El truco maestro: un fondo casi transparente (opacidad 12) 
   # Esto hace que las partículas dejen estelas eternas que parecen seda o humo cósmico
   background(5, 4, 9, 12)

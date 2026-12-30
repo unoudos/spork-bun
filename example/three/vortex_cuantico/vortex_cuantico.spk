@@ -57,6 +57,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   t = t + delta * 1.2
 
   # 1. Animación de las luces (Orbitan como electrones reflejándose en el metal)

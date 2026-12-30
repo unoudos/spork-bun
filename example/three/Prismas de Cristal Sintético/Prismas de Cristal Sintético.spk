@@ -75,6 +75,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   # Flujo del tiempo suave
   t = t + delta * 1.8
 

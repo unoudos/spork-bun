@@ -1,0 +1,777 @@
+# libs/calendario.spk — calendario y astronomía para spork-bun (consola, app y PWA)
+#   import "calendario"
+#   f = cal_fecha(2027, 8, 2)
+#   print(cal_larga(f))
+# Las fechas son gregorianas: {anio, mes, dia}. Un "instante" son minutos desde 1970-01-01 00:00 UTC.
+# Versión en Spork de lib/calendario de spork-basic. Fórmulas astronómicas: J. Meeus.
+
+# ── fechas ──
+def cal_suelo(a, b) { return floor(a / b) }
+def cal_resto(a, b) { return a - floor(a / b) * b }
+def cal_bisiesto(anio) { return cal_resto(anio, 4) == 0 && (cal_resto(anio, 100) != 0 || cal_resto(anio, 400) == 0) }
+
+def cal_dias_mes(anio, mes) {
+  if mes == 2 {
+    if cal_bisiesto(anio) { return 29 }
+    return 28
+  }
+  if mes == 4 || mes == 6 || mes == 9 || mes == 11 { return 30 }
+  return 31
+}
+
+def cal_fecha(anio, mes, dia) {
+  if mes < 1 || mes > 12 { raise "mes fuera de rango: #{mes}" }
+  if dia < 1 || dia > cal_dias_mes(anio, mes) { raise "día fuera de rango: #{anio}-#{mes}-#{dia}" }
+  return {anio: anio, mes: mes, dia: dia}
+}
+
+# días desde 1970-01-01
+def cal_a_dias(f) {
+  let y = 0
+  let mp = 0
+  let era = 0
+  let yoe = 0
+  let doy = 0
+  let doe = 0
+  y = f.anio
+  mp = f.mes - 3
+  if f.mes <= 2 {
+    y -= 1
+    mp = f.mes + 9
+  }
+  era = cal_suelo(y, 400)
+  yoe = y - era * 400
+  doy = cal_suelo(153 * mp + 2, 5) + f.dia - 1
+  doe = yoe * 365 + cal_suelo(yoe, 4) - cal_suelo(yoe, 100) + doy
+  return era * 146097 + doe - 719468
+}
+
+def cal_de_dias(n) {
+  let z = 0
+  let era = 0
+  let doe = 0
+  let yoe = 0
+  let doy = 0
+  let mp = 0
+  let dia = 0
+  let mes = 0
+  let anio = 0
+  z = n + 719468
+  era = cal_suelo(z, 146097)
+  doe = z - era * 146097
+  yoe = cal_suelo(doe - cal_suelo(doe, 1460) + cal_suelo(doe, 36524) - cal_suelo(doe, 146096), 365)
+  doy = doe - (365 * yoe + cal_suelo(yoe, 4) - cal_suelo(yoe, 100))
+  mp = cal_suelo(5 * doy + 2, 153)
+  dia = doy - cal_suelo(153 * mp + 2, 5) + 1
+  mes = mp + 3
+  if mp >= 10 { mes = mp - 9 }
+  anio = yoe + era * 400
+  if mes <= 2 { anio += 1 }
+  return {anio: anio, mes: mes, dia: dia}
+}
+
+# 1 = lunes ... 7 = domingo
+def cal_dia_semana(f) { return cal_resto(cal_a_dias(f) + 3, 7) + 1 }
+def cal_nombre_dia(f) { return ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"][cal_dia_semana(f) - 1] }
+def cal_nombre_mes(mes) {
+  return ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"][mes - 1]
+}
+def cal_dia_del_anio(f) { return cal_a_dias(f) - cal_a_dias(cal_fecha(f.anio, 1, 1)) + 1 }
+def cal_semana(f) {
+  let jueves = 0
+  jueves = cal_de_dias(cal_a_dias(f) - cal_dia_semana(f) + 4)
+  return cal_suelo(cal_dia_del_anio(jueves) - 1, 7) + 1
+}
+def cal_mas_dias(f, n) { return cal_de_dias(cal_a_dias(f) + n) }
+def cal_mas_meses(f, n) {
+  let total = 0
+  let anio = 0
+  let mes = 0
+  total = f.anio * 12 + f.mes - 1 + n
+  anio = cal_suelo(total, 12)
+  mes = cal_resto(total, 12) + 1
+  return {anio: anio, mes: mes, dia: min(f.dia, cal_dias_mes(anio, mes))}
+}
+def cal_dias_entre(a, b) { return cal_a_dias(b) - cal_a_dias(a) }
+def cal_edad(nacimiento, en) {
+  let n = 0
+  n = en.anio - nacimiento.anio
+  if en.mes < nacimiento.mes || (en.mes == nacimiento.mes && en.dia < nacimiento.dia) { n -= 1 }
+  return n
+}
+def cal_dos(n) {
+  if n < 10 { return "0#{n}" }
+  return str(n)
+}
+def cal_iso(f) { return "#{f.anio}-#{cal_dos(f.mes)}-#{cal_dos(f.dia)}" }
+def cal_corta(f) { return "#{cal_dos(f.dia)}/#{cal_dos(f.mes)}/#{f.anio}" }
+def cal_larga(f) { return "#{cal_nombre_dia(f)}, #{f.dia} de #{cal_nombre_mes(f.mes)} de #{f.anio}" }
+# lee "2026-12-27"
+def cal_leer(s) {
+  let p = 0
+  p = s.split("-")
+  if len(p) != 3 { raise "fecha no válida: " + s }
+  return cal_fecha(int(p[0]), int(p[1]), int(p[2]))
+}
+def cal_dia_juliano(f) { return cal_a_dias(f) + 2440588 }
+
+# ── cómputo ──
+def cal_pascua(anio) {
+  let a = 0
+  let b = 0
+  let c = 0
+  let h = 0
+  let l = 0
+  let m = 0
+  let v = 0
+  a = anio % 19
+  b = anio // 100
+  c = anio % 100
+  h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+  l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+  m = (a + 11 * h + 22 * l) // 451
+  v = h + l - 7 * m + 114
+  return cal_fecha(anio, v // 31, v % 31 + 1)
+}
+def cal_numero_aureo(anio) { return cal_resto(anio, 19) + 1 }
+def cal_inicio_metonico(anio) { return anio - cal_resto(anio, 19) }
+def cal_epacta(anio) {
+  let siglo = 0
+  let solar = 0
+  let lunar = 0
+  siglo = anio // 100 + 1
+  solar = 3 * siglo // 4 - 12
+  lunar = (8 * siglo + 5) // 25 - 5
+  return cal_resto(11 * cal_numero_aureo(anio) + 20 + lunar - solar, 30)
+}
+
+# ── calendario juliano y la reforma de 1582 ──
+def cal_a_juliana(f) {
+  let c = 0
+  let y = 0
+  let e = 0
+  let mp = 0
+  let mes = 0
+  let anio = 0
+  c = cal_dia_juliano(f) + 32082
+  y = cal_suelo(4 * c + 3, 1461)
+  e = c - cal_suelo(1461 * y, 4)
+  mp = (5 * e + 2) // 153
+  mes = mp + 3
+  if mp >= 10 { mes = mp - 9 }
+  anio = y - 4800
+  if mes <= 2 { anio += 1 }
+  return {anio: anio, mes: mes, dia: e - (153 * mp + 2) // 5 + 1}
+}
+def cal_de_juliana(anio, mes, dia) {
+  let y = 0
+  let mp = 0
+  let jd = 0
+  y = anio + 4800
+  mp = mes - 3
+  if mes <= 2 {
+    y -= 1
+    mp = mes + 9
+  }
+  jd = dia + (153 * mp + 2) // 5 + 365 * y + cal_suelo(y, 4) - 32083
+  return cal_de_dias(jd - 2440588)
+}
+def cal_juliano(f) {
+  let j = 0
+  j = cal_a_juliana(f)
+  return "#{j.dia} de #{cal_nombre_mes(j.mes)} de #{j.anio}"
+}
+
+# ── chino (1900-2099) ──
+# bits 0..12 = meses de 30 días; lo que pasa de 8192 = mes intercalar
+CAL_CHINO = [
+    71378, 1874, 3749, 46666, 1611, 2715, 38230, 1386, 2905, 22354,
+    1874, 56101, 2853, 2635, 46251, 685, 1387, 19305, 3497, 64914,
+    3730, 3365, 47693, 2646, 694, 38325, 1748, 3753, 24210, 3730,
+    52518, 1323, 2647, 45750, 2906, 1748, 28361, 1865, 63123, 2707,
+    1323, 51803, 2733, 1386, 39765, 2980, 2889, 23187, 2709, 62765,
+    1334, 2733, 46506, 1458, 3493, 32074, 3402, 68245, 2711, 1366,
+    51893, 2773, 1746, 36517, 3749, 1610, 27799, 2715, 62810, 1386,
+    2921, 46930, 2898, 2853, 38475, 2635, 70827, 685, 1389, 52073,
+    3497, 3474, 40229, 3365, 88653, 2646, 694, 50613, 1749, 3753,
+    48786, 3730, 3366, 27222, 2647, 70870, 858, 1749, 46793, 1865,
+    1683, 38187, 1323, 2651, 21850, 1386, 64341, 2980, 2889, 47763,
+    2709, 1325, 35501, 2741, 79274, 1490, 3493, 56650, 3402, 3221,
+    38190, 1366, 2741, 21938, 1746, 52901, 1829, 1611, 44183, 3243,
+    1370, 27350, 2921, 96082, 2898, 2853, 55883, 2635, 1195, 42331,
+    1453, 2922, 23378, 3474, 64805, 3365, 2645, 46253, 1206, 1461,
+    28074, 3785, 73362, 3730, 3366, 51798, 2647, 1366, 34517, 1877,
+    1865, 28307, 1683, 62763, 1323, 2651, 46426, 1386, 2917, 38730,
+    2890, 72341, 2709, 1325, 51885, 2741, 1450, 35749, 3493, 3402,
+    31893, 3222, 63822, 1366, 2741, 46514, 1746, 3749, 36426, 1675,
+    68759, 1195, 1371, 51926, 2922, 1874, 38693, 2885, 2699, 21659
+]
+# [año chino, mes, día, intercalar 0/1], o [] fuera de rango
+def cal_chino_num(f) {
+  let resta = 0
+  let i = 0
+  let v = 0
+  let intercalar = 0
+  let meses = 0
+  let bits = 0
+  let k = 0
+  let largo = 0
+  let mes = 0
+  let es = 0
+  resta = cal_a_dias(f) - cal_a_dias(cal_fecha(1900, 1, 31))
+  if resta < 0 { return [] }
+  for i in range(0, 200) {
+    v = CAL_CHINO[i]
+    intercalar = v // 8192
+    meses = 12
+    if intercalar > 0 { meses = 13 }
+    bits = v % 8192
+    for k in range(0, meses) {
+      largo = 29 + bits % 2
+      bits = bits // 2
+      if resta < largo {
+        mes = k + 1
+        es = 0
+        if intercalar > 0 && k >= intercalar {
+          mes = k
+          if k == intercalar { es = 1 }
+        }
+        return [1900 + i, mes, resta + 1, es]
+      }
+      resta -= largo
+    }
+  }
+  return []
+}
+def cal_chino(f) {
+  let c = 0
+  let troncos = 0
+  let ramas = 0
+  let animales = 0
+  let elementos = 0
+  let t = 0
+  let r = 0
+  let mes = 0
+  c = cal_chino_num(f)
+  if len(c) == 0 { return "fuera de rango (1900-2099)" }
+  troncos = ["Jia", "Yi", "Bing", "Ding", "Wu", "Ji", "Geng", "Xin", "Ren", "Gui"]
+  ramas = ["Zi", "Chou", "Yin", "Mao", "Chen", "Si", "Wu", "Wei", "Shen", "You", "Xu", "Hai"]
+  animales = ["Rata", "Buey", "Tigre", "Conejo", "Dragón", "Serpiente", "Caballo", "Cabra", "Mono", "Gallo", "Perro", "Cerdo"]
+  elementos = ["madera", "fuego", "tierra", "metal", "agua"]
+  t = (c[0] - 4) % 10
+  r = (c[0] - 4) % 12
+  mes = "mes #{c[1]}"
+  if c[3] == 1 { mes = "mes #{c[1]} intercalar" }
+  return "#{animales[r]} de #{elementos[t // 2]} (#{troncos[t]}-#{ramas[r]}), #{mes}, día #{c[2]}"
+}
+
+# ── maya (correlación GMT 584283) ──
+def cal_maya_larga(f) {
+  let d = 0
+  let baktun = 0
+  d = cal_dia_juliano(f) - 584283
+  baktun = cal_suelo(d, 144000)
+  d -= baktun * 144000
+  return "#{baktun}.#{d // 7200}.#{d % 7200 // 360}.#{d % 360 // 20}.#{d % 20}"
+}
+def cal_maya(f) {
+  let tz = 0
+  let haab = 0
+  let c = 0
+  let h = 0
+  tz = ["Imix", "Ik'", "Ak'bal", "K'an", "Chikchan", "Kimi", "Manik'", "Lamat", "Muluk", "Ok", "Chuwen", "Eb", "Ben", "Ix", "Men", "Kib", "Kaban", "Etz'nab", "Kawak", "Ajaw"]
+  haab = ["Pop", "Wo", "Sip", "Sotz'", "Sek", "Xul", "Yaxk'in", "Mol", "Ch'en", "Yax", "Sak", "Keh", "Mak", "K'ank'in", "Muwan", "Pax", "K'ayab", "Kumk'u", "Wayeb"]
+  c = cal_dia_juliano(f) - 584283
+  h = cal_resto(c + 348, 365)
+  return "#{cal_maya_larga(f)}, #{cal_resto(c + 3, 13) + 1} #{tz[cal_resto(c + 19, 20)]} #{h % 20} #{haab[h // 20]}, G#{cal_resto(c + 8, 9) + 1}"
+}
+
+# ── hebreo ──
+def cal_heb_bisiesto(y) { return (7 * y + 1) % 19 < 7 }
+def cal_heb_molad(y) {
+  let meses = 0
+  let partes = 0
+  let d = 0
+  meses = (235 * y - 234) // 19
+  partes = 12084 + 13753 * meses
+  d = 29 * meses + partes // 25920
+  if 3 * (d + 1) % 7 < 3 { return d + 1 }
+  return d
+}
+def cal_heb_nuevo(y) {
+  let antes = 0
+  let este = 0
+  let luego = 0
+  let ajuste = 0
+  antes = cal_heb_molad(y - 1)
+  este = cal_heb_molad(y)
+  luego = cal_heb_molad(y + 1)
+  ajuste = 0
+  if luego - este == 356 { ajuste = 2 } elif este - antes == 382 { ajuste = 1 }
+  return 347998 + este + ajuste
+}
+def cal_hebreo(f) {
+  let jd = 0
+  let y = 0
+  let largo = 0
+  let cheshvan = 0
+  let kislev = 0
+  let nombres = 0
+  let largos = 0
+  let queda = 0
+  let i = 0
+  jd = cal_dia_juliano(f)
+  y = f.anio + 3761
+  if jd < cal_heb_nuevo(y) { y -= 1 }
+  largo = cal_heb_nuevo(y + 1) - cal_heb_nuevo(y)
+  cheshvan = 29
+  if largo % 10 == 5 { cheshvan = 30 }
+  kislev = 30
+  if largo % 10 == 3 { kislev = 29 }
+  nombres = ["Tishrí", "Jeshván", "Kislev", "Tevet", "Shevat", "Adar", "Nisán", "Iyar", "Siván", "Tamuz", "Av", "Elul"]
+  largos = [30, cheshvan, kislev, 29, 30, 29, 30, 29, 30, 29, 30, 29]
+  if cal_heb_bisiesto(y) {
+    nombres = ["Tishrí", "Jeshván", "Kislev", "Tevet", "Shevat", "Adar I", "Adar II", "Nisán", "Iyar", "Siván", "Tamuz", "Av", "Elul"]
+    largos = [30, cheshvan, kislev, 29, 30, 30, 29, 30, 29, 30, 29, 30, 29]
+  }
+  queda = jd - cal_heb_nuevo(y)
+  i = 0
+  while queda >= largos[i] {
+    queda -= largos[i]
+    i += 1
+  }
+  return "#{queda + 1} de #{nombres[i]} de #{y}"
+}
+
+# ── islámico (tabular: puede diferir un día o dos del observado) ──
+def cal_isl_jd(y, m, d) { return d + (59 * (m - 1) + 1) // 2 + (y - 1) * 354 + (3 + 11 * y) // 30 + 1948439 }
+def cal_islamico(f) {
+  let n = 0
+  let jd = 0
+  let y = 0
+  let mes = 0
+  n = ["Muharram", "Safar", "Rabi al-awwal", "Rabi al-thani", "Yumada al-ula", "Yumada al-thani", "Rayab", "Shaabán", "Ramadán", "Shawwal", "Du al-qada", "Du al-hiyya"]
+  jd = cal_dia_juliano(f)
+  y = (30 * (jd - 1948440) + 10646) // 10631
+  mes = 1
+  while mes < 12 && jd >= cal_isl_jd(y, mes + 1, 1) { mes += 1 }
+  return "#{jd - cal_isl_jd(y, mes, 1) + 1} de #{n[mes - 1]} de #{y}"
+}
+
+# ── persa y republicano francés (1900-2099) ──
+# día de marzo en que cae Nouruz, 1899-2099
+CAL_NOURUZ = [
+    21, 21, 21, 22, 22, 21, 21, 22, 22, 21, 21, 22, 22, 21, 21, 22, 22, 21, 21, 22,
+    22, 21, 21, 22, 22, 21, 21, 22, 22, 21, 21, 21, 22, 21, 21, 21, 22, 21, 21, 21,
+    22, 21, 21, 21, 22, 21, 21, 21, 22, 21, 21, 21, 22, 21, 21, 21, 22, 21, 21, 21,
+    22, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
+    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 20, 21, 21,
+    21, 20, 21, 21, 21, 20, 21, 21, 21, 20, 21, 21, 21, 20, 21, 21, 21, 20, 21, 21,
+    21, 20, 21, 21, 21, 20, 21, 21, 21, 20, 20, 21, 21, 20, 20, 21, 21, 20, 20, 21,
+    21, 20, 20, 21, 21, 20, 20, 21, 21, 20, 20, 21, 21, 20, 20, 21, 21, 20, 20, 21,
+    21, 20, 20, 20, 21, 20, 20, 20, 21, 20, 20, 20, 21, 20, 20, 20, 21, 20, 20, 20,
+    21, 20, 20, 20, 21, 20, 20, 20, 21, 20, 20, 20, 21, 20, 20, 20, 20, 20, 20, 20,
+    20
+]
+# día de septiembre del 1 de Vendimiario, 1899-2099
+CAL_VENDIMIARIO = [
+    23, 23, 23, 23, 24, 23, 23, 23, 24, 23, 23, 23, 24, 23, 23, 23, 24, 23, 23, 23,
+    24, 23, 23, 23, 24, 23, 23, 23, 24, 23, 23, 23, 24, 23, 23, 23, 23, 23, 23, 23,
+    23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+    23, 23, 23, 23, 23, 23, 23, 23, 23, 22, 23, 23, 23, 22, 23, 23, 23, 22, 23, 23,
+    23, 22, 23, 23, 23, 22, 23, 23, 23, 22, 23, 23, 23, 22, 23, 23, 23, 22, 22, 23,
+    23, 22, 22, 23, 23, 22, 22, 23, 23, 22, 22, 23, 23, 22, 22, 23, 23, 22, 22, 23,
+    23, 22, 22, 23, 23, 22, 22, 23, 23, 22, 22, 22, 23, 22, 22, 22, 23, 22, 22, 22,
+    23, 22, 22, 22, 23, 22, 22, 22, 23, 22, 22, 22, 23, 22, 22, 22, 23, 22, 22, 22,
+    23, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 21, 22, 22, 22, 21, 22, 22,
+    22
+]
+def cal_persa(f) {
+  let n = 0
+  let hoy = 0
+  let g = 0
+  let queda = 0
+  let mes = 0
+  let largo = 0
+  if f.anio < 1900 || f.anio > 2099 { return "fuera de rango (1900-2099)" }
+  n = ["Farvardin", "Ordibehesht", "Jordad", "Tir", "Mordad", "Shahrivar", "Mehr", "Aban", "Azar", "Dey", "Bahman", "Esfand"]
+  hoy = cal_a_dias(f)
+  g = f.anio
+  if hoy < cal_a_dias(cal_fecha(g, 3, CAL_NOURUZ[g - 1899])) { g -= 1 }
+  queda = hoy - cal_a_dias(cal_fecha(g, 3, CAL_NOURUZ[g - 1899]))
+  mes = 0
+  while mes < 11 {
+    largo = 31
+    if mes >= 6 { largo = 30 }
+    if queda < largo { break }
+    queda -= largo
+    mes += 1
+  }
+  return "#{queda + 1} de #{n[mes]} de #{g - 621}"
+}
+def cal_frances(f) {
+  let n = 0
+  let hoy = 0
+  let g = 0
+  let queda = 0
+  if f.anio < 1900 || f.anio > 2099 { return "fuera de rango (1900-2099)" }
+  n = ["Vendimiario", "Brumario", "Frimario", "Nivoso", "Pluvioso", "Ventoso", "Germinal", "Floreal", "Pradial", "Mesidor", "Termidor", "Fructidor", "días complementarios"]
+  hoy = cal_a_dias(f)
+  g = f.anio
+  if hoy < cal_a_dias(cal_fecha(g, 9, CAL_VENDIMIARIO[g - 1899])) { g -= 1 }
+  queda = hoy - cal_a_dias(cal_fecha(g, 9, CAL_VENDIMIARIO[g - 1899]))
+  return "#{queda % 30 + 1} de #{n[queda // 30]}, año #{g - 1791}"
+}
+
+# ── copto y etíope ──
+def cal_alejandrino(jd, inicio, nombres) {
+  let n = 0
+  let y = 0
+  let queda = 0
+  n = jd - inicio
+  y = (4 * n + 1463) // 1461
+  queda = n - (365 * (y - 1) + y // 4)
+  return "#{queda % 30 + 1} de #{nombres[queda // 30]} de #{y}"
+}
+def cal_copto(f) {
+  let n = 0
+  n = ["Thout", "Paopi", "Hathor", "Koiak", "Tobi", "Meshir", "Paremhat", "Parmouti", "Pashons", "Paoni", "Epip", "Mesori", "Pi Kogi Enavot"]
+  return cal_alejandrino(cal_dia_juliano(f), 1825030, n)
+}
+def cal_etiope(f) {
+  let n = 0
+  n = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit", "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagumen"]
+  return cal_alejandrino(cal_dia_juliano(f), 1724221, n)
+}
+
+# ── zonas horarias (reglas de verano actuales: UE desde 1996, EE. UU. desde 2007) ──
+def cal_zonas() {
+  return ["utc", "madrid", "canarias", "londres", "lisboa", "paris", "berlin", "atenas", "moscu", "dubai", "india", "shanghai", "tokio", "nueva_york", "chicago", "los_angeles", "mexico", "bogota", "lima", "caracas", "buenos_aires"]
+}
+def cal_base(z) {
+  let b = 0
+  let n = 0
+  let i = 0
+  b = [0, 60, 0, 0, 0, 60, 60, 120, 180, 240, 330, 480, 540, -300, -360, -480, -360, -300, -300, -240, -180]
+  n = cal_zonas()
+  for i in range(0, len(n)) {
+    if n[i] == z { return b[i] }
+  }
+  raise "zona desconocida: " + z
+}
+# cual: 1, 2... desde el principio; 0 = el último del mes
+def cal_domingo(anio, mes, cual) {
+  let fin = 0
+  let uno = 0
+  if cual == 0 {
+    fin = cal_fecha(anio, mes, cal_dias_mes(anio, mes))
+    return cal_a_dias(fin) - cal_dia_semana(fin) % 7
+  }
+  uno = cal_fecha(anio, mes, 1)
+  return cal_a_dias(uno) + (7 - cal_dia_semana(uno)) % 7 + 7 * (cual - 1)
+}
+def cal_desfase(inst, z) {
+  let b = 0
+  let anio = 0
+    b = cal_base(z)
+    anio = cal_de_dias(cal_suelo(inst, 1440)).anio
+    if z == "madrid" || z == "canarias" || z == "londres" || z == "lisboa" || z == "paris" || z == "berlin" || z == "atenas" {
+        if inst >= cal_domingo(anio, 3, 0) * 1440 + 60 && inst < cal_domingo(anio, 10, 0) * 1440 + 60 { return b + 60 }
+    }
+    if z == "nueva_york" || z == "chicago" || z == "los_angeles" {
+        if inst >= cal_domingo(anio, 3, 2) * 1440 + 120 - b && inst < cal_domingo(anio, 11, 1) * 1440 + 60 - b { return b + 60 }
+    }
+    return b
+}
+def cal_instante(f, hora, minuto, z) {
+  let local = 0
+  local = cal_a_dias(f) * 1440 + hora * 60 + minuto
+  return local - cal_desfase(local - cal_desfase(local - cal_base(z), z), z)
+}
+def cal_en_zona(inst, z) {
+  let m = 0
+  let f = 0
+  let r = 0
+  m = inst + cal_desfase(inst, z)
+  f = cal_de_dias(cal_suelo(m, 1440))
+  r = cal_resto(m, 1440)
+  return {anio: f.anio, mes: f.mes, dia: f.dia, hora: r // 60, minuto: r % 60}
+}
+def cal_texto(inst, z) {
+  let l = 0
+  l = cal_en_zona(inst, z)
+  return "#{cal_corta(l)} #{cal_dos(l.hora)}:#{cal_dos(l.minuto)}"
+}
+
+# ── Sol (método NOAA). Latitud norte y longitud este positivas; Málaga: 36.72, -4.42 ──
+def cal_rad(g) { return g * PI / 180.0 }
+# minutos UTC desde las 00:00: [salida, mediodía, puesta], o [] si no cruza
+def cal_cruces(f, lat, lon, cenit) {
+  let jc = 0
+  let l0 = 0
+  let m = 0
+  let exc = 0
+  let centro = 0
+  let omega = 0
+  let aparente = 0
+  let obl = 0
+  let decl = 0
+  let y = 0
+  let ecuacion = 0
+  let x = 0
+  let ha = 0
+  let mediodia = 0
+  jc = (cal_dia_juliano(f) - lon / 360.0 - 2451545.0) / 36525.0
+  l0 = cal_rad(280.46646 + jc * (36000.76983 + jc * 0.0003032))
+  m = cal_rad(357.52911 + jc * (35999.05029 - 0.0001537 * jc))
+  exc = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc)
+  centro = sin(m) * (1.914602 - jc * (0.004817 + 0.000014 * jc)) + sin(2.0 * m) * (0.019993 - 0.000101 * jc) + sin(3.0 * m) * 0.000289
+  omega = cal_rad(125.04 - 1934.136 * jc)
+  aparente = l0 + cal_rad(centro - 0.00569 - 0.00478 * sin(omega))
+  obl = cal_rad(23.0 + (26.0 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0 + 0.00256 * cos(omega))
+  decl = asin(sin(obl) * sin(aparente))
+  y = tan(obl / 2.0) * tan(obl / 2.0)
+  ecuacion = 4.0 * 180.0 / PI * (y * sin(2.0 * l0) - 2.0 * exc * sin(m) + 4.0 * exc * y * sin(m) * cos(2.0 * l0) - 0.5 * y * y * sin(4.0 * l0) - 1.25 * exc * exc * sin(2.0 * m))
+  x = cos(cal_rad(cenit)) / (cos(cal_rad(lat)) * cos(decl)) - tan(cal_rad(lat)) * tan(decl)
+  if x > 1.0 || x < -1.0 { return [] }
+  ha = acos(x) * 180.0 / PI
+  mediodia = 720.0 - 4.0 * lon - ecuacion
+  return [mediodia - 4.0 * ha, mediodia, mediodia + 4.0 * ha]
+}
+def cal_salida_puesta(f, lat, lon) { return cal_cruces(f, lat, lon, 90.833) }
+def cal_crepusculo(f, lat, lon) { return cal_cruces(f, lat, lon, 96.0) }
+
+# ── Luna ──
+def cal_grados(g) { return sin(g * PI / 180.0) }
+def cal_luna_nueva(k) {
+  let t = 0
+  let sol = 0
+  let lun = 0
+  let arg = 0
+  let nodo = 0
+  let jd = 0
+    t = k / 1236.85
+    sol = 2.5534 + 29.10535670 * k
+    lun = 201.5643 + 385.81693528 * k + 0.0107582 * t * t
+    arg = 160.7108 + 390.67050284 * k - 0.0016118 * t * t
+    nodo = 124.7746 - 1.56375588 * k
+    jd = 2451550.09766 + 29.530588861 * k + 0.00015437 * t * t
+    jd += -0.40720 * cal_grados(lun) + 0.17241 * cal_grados(sol) + 0.01608 * cal_grados(2.0 * lun)
+    jd += 0.01039 * cal_grados(2.0 * arg) + 0.00739 * cal_grados(lun - sol) - 0.00514 * cal_grados(lun + sol)
+    jd += 0.00208 * cal_grados(2.0 * sol) - 0.00111 * cal_grados(lun - 2.0 * arg) - 0.00057 * cal_grados(lun + 2.0 * arg)
+    jd += 0.00056 * cal_grados(2.0 * lun + sol) - 0.00042 * cal_grados(3.0 * lun) + 0.00042 * cal_grados(sol + 2.0 * arg)
+    jd += 0.00038 * cal_grados(sol - 2.0 * arg) - 0.00024 * cal_grados(2.0 * lun - sol) - 0.00017 * cal_grados(nodo)
+    return jd
+}
+
+def cal_edad_luna(f) {
+  let jd = 0
+  let k = 0
+  jd = cal_dia_juliano(f)
+  k = floor((jd - 2451550.1) / 29.530588861) + 1.0
+  while cal_luna_nueva(k) > jd { k -= 1.0 }
+  return jd - cal_luna_nueva(k)
+}
+
+def cal_luna(f) {
+  let edad = 0
+  let n = 0
+  let i = 0
+  edad = cal_edad_luna(f)
+  n = ["nueva", "creciente", "cuarto creciente", "gibosa creciente", "llena", "gibosa menguante", "cuarto menguante", "menguante"]
+  i = int(floor(edad / 29.530588861 * 8.0 + 0.5)) % 8
+  return "#{n[i]} (#{int(floor(edad))} días)"
+}
+
+def cal_luna_llena(k0) {
+  let k = 0
+  let t = 0
+  let sol = 0
+  let lun = 0
+  let arg = 0
+  let nodo = 0
+  let jd = 0
+    k = k0 + 0.5
+    t = k / 1236.85
+    sol = 2.5534 + 29.10535670 * k
+    lun = 201.5643 + 385.81693528 * k + 0.0107582 * t * t
+    arg = 160.7108 + 390.67050284 * k - 0.0016118 * t * t
+    nodo = 124.7746 - 1.56375588 * k
+    jd = 2451550.09766 + 29.530588861 * k + 0.00015437 * t * t
+    jd += -0.40614 * cal_grados(lun) + 0.17302 * cal_grados(sol) + 0.01614 * cal_grados(2.0 * lun)
+    jd += 0.01043 * cal_grados(2.0 * arg) + 0.00734 * cal_grados(lun - sol) - 0.00515 * cal_grados(lun + sol)
+    jd += 0.00209 * cal_grados(2.0 * sol) - 0.00111 * cal_grados(lun - 2.0 * arg) - 0.00057 * cal_grados(lun + 2.0 * arg)
+    jd += 0.00056 * cal_grados(2.0 * lun + sol) - 0.00042 * cal_grados(3.0 * lun) + 0.00042 * cal_grados(sol + 2.0 * arg)
+    jd += 0.00038 * cal_grados(sol - 2.0 * arg) - 0.00024 * cal_grados(2.0 * lun - sol) - 0.00017 * cal_grados(nodo)
+    return jd
+}
+
+# ── equinoccios y solsticios (Meeus, cap. 27). n: 0 marzo, 1 junio, 2 septiembre, 3 diciembre ──
+def cal_estacion(anio, n) {
+  let y = 0
+  let base = 0
+  let i = 0
+  let jd0 = 0
+  let t = 0
+  let w = 0
+  let dl = 0
+  let v = 0
+  let suma = 0
+  let k = 0
+    y = (float(anio) - 2000.0) / 1000.0
+    base = [2451623.80984, 365242.37404, 0.05169, -0.00411, -0.00057,
+                2451716.56767, 365241.62603, 0.00325, 0.00888, -0.00030,
+                2451810.21715, 365242.01767, -0.11575, 0.00337, 0.00078,
+                2451900.05952, 365242.74049, -0.06223, -0.00823, 0.00032]
+    i = n * 5
+    jd0 = base[i] + y * (base[i+1] + y * (base[i+2] + y * (base[i+3] + y * base[i+4])))
+    t = (jd0 - 2451545.0) / 36525.0
+    w = (35999.373 * t - 2.47) * PI / 180.0
+    dl = 1.0 + 0.0334 * cos(w) + 0.0007 * cos(2.0 * w)
+    v = [485.0, 324.96, 1934.136, 203.0, 337.23, 32964.467, 199.0, 342.08, 20.186, 182.0, 27.85, 445267.112,
+             156.0, 73.14, 45036.886, 136.0, 171.52, 22518.443, 77.0, 222.54, 65928.934, 74.0, 296.72, 3034.906,
+             70.0, 243.58, 9037.513, 58.0, 119.81, 33718.147, 52.0, 297.17, 150.678, 50.0, 21.02, 2281.226,
+             45.0, 247.54, 29929.562, 44.0, 325.15, 31555.956, 29.0, 60.93, 4443.417, 18.0, 155.12, 67555.328,
+             17.0, 288.79, 4562.452, 16.0, 198.04, 62894.029, 14.0, 199.76, 31436.921, 12.0, 95.39, 14577.848,
+             12.0, 287.11, 31931.756, 12.0, 320.81, 34777.259, 9.0, 227.73, 1222.114, 8.0, 15.45, 16859.074]
+    suma = 0.0
+    for k in range(0, 24) { suma += v[3*k] * cos((v[3*k+1] + v[3*k+2] * t) * PI / 180.0) }
+    return jd0 + 0.00001 * suma / dl
+}
+
+# ── eclipses (Meeus, cap. 54). k entero = Sol; k + 0.5 = Luna ──
+def cal_eclipse(k) {
+  let t = 0
+  let de_sol = 0
+  let e = 0
+  let sol = 0
+  let lun = 0
+  let arg = 0
+  let nodo = 0
+  let f1 = 0
+  let p = 0
+  let q = 0
+  let c = 0
+  let gamma = 0
+  let u = 0
+    t = k / 1236.85
+    de_sol = k == floor(k)
+    e = 1.0 - 0.002516 * t
+    sol = 2.5534 + 29.10535670 * k
+    lun = 201.5643 + 385.81693528 * k + 0.0107582 * t * t
+    arg = 160.7108 + 390.67050284 * k - 0.0016118 * t * t
+    nodo = 124.7746 - 1.56375588 * k
+    if abs(cal_grados(arg)) > 0.36 { return "" }
+    f1 = arg - 0.02665 * cal_grados(nodo)
+    p = 0.2070 * e * cal_grados(sol) + 0.0024 * e * cal_grados(2.0 * sol) - 0.0392 * cal_grados(lun) + 0.0116 * cal_grados(2.0 * lun) - 0.0073 * e * cal_grados(lun + sol) + 0.0067 * e * cal_grados(lun - sol) + 0.0118 * cal_grados(2.0 * f1)
+    q = 5.2207 - 0.0048 * e * cal_grados(sol + 90.0) + 0.0020 * e * cal_grados(2.0 * sol + 90.0) - 0.3299 * cal_grados(lun + 90.0) - 0.0060 * e * cal_grados(lun + sol + 90.0) + 0.0041 * e * cal_grados(lun - sol + 90.0)
+    c = cal_grados(f1 + 90.0)
+    gamma = abs((p * c + q * cal_grados(f1)) * (1.0 - 0.0048 * abs(c)))
+    u = 0.0059 + 0.0046 * e * cal_grados(sol + 90.0) - 0.0182 * cal_grados(lun + 90.0) + 0.0004 * cal_grados(2.0 * lun + 90.0) - 0.0005 * cal_grados(sol + lun + 90.0)
+    if de_sol {
+        if gamma > 1.5433 + u { return "" }
+        if gamma > 0.9972 + abs(u) { return "eclipse parcial de Sol" }
+        if u < 0.0 { return "eclipse total de Sol" }
+        if u > 0.0047 { return "eclipse anular de Sol" }
+        if u < 0.00464 * sqrt(max(0.0, 1.0 - gamma * gamma)) { return "eclipse híbrido de Sol" }
+        return "eclipse anular de Sol"
+    }
+    if (1.0128 - u - gamma) / 0.545 >= 1.0 { return "eclipse total de Luna" }
+    if (1.0128 - u - gamma) / 0.545 > 0.0 { return "eclipse parcial de Luna" }
+    if (1.5573 + u - gamma) / 0.545 > 0.0 { return "eclipse penumbral de Luna" }
+    return ""
+}
+
+# ── fechas señaladas ──
+def cal_minuto_en(jd, zona) {
+  let utc = 0
+  utc = int(round((jd - 2440587.5) * 1440.0))
+  return utc + cal_desfase(utc, zona)
+}
+# lista de {minuto, texto}, ordenada, con la hora de la zona
+def cal_eventos_en(anio, zona) {
+  let r = 0
+  let nombres = 0
+  let n = 0
+  let k = 0
+  let i = 0
+  let fase = 0
+  let jd = 0
+  let texto = 0
+  let kk = 0
+  let m = 0
+  let ec = 0
+  let j = 0
+  let x = 0
+  r = []
+  nombres = ["equinoccio de primavera", "solsticio de verano", "equinoccio de otoño", "solsticio de invierno"]
+  for n in range(0, 4) { r.append({minuto: cal_minuto_en(cal_estacion(anio, n), zona), texto: nombres[n]}) }
+  k = floor((anio - 2000.0) * 12.3685) - 2.0
+  for i in range(0, 17) {
+    for fase in range(0, 2) {
+      jd = cal_luna_nueva(k)
+      texto = "luna nueva"
+      kk = k
+      if fase == 1 {
+        jd = cal_luna_llena(k)
+        texto = "luna llena"
+        kk = k + 0.5
+      }
+      m = cal_minuto_en(jd, zona)
+      if cal_de_dias(cal_suelo(m, 1440)).anio == anio {
+        r.append({minuto: m, texto: texto})
+        ec = cal_eclipse(kk)
+        if ec != "" { r.append({minuto: m, texto: ec}) }
+      }
+    }
+    k += 1.0
+  }
+  for i in range(1, len(r)) {
+    j = i
+    while j > 0 && r[j - 1].minuto > r[j].minuto {
+      x = r[j]
+      r[j] = r[j - 1]
+      r[j - 1] = x
+      j -= 1
+    }
+  }
+  return r
+}
+def cal_eventos(anio) { return cal_eventos_en(anio, "madrid") }
+
+# lo que coincide con una fecha (hora peninsular)
+def cal_coincide(f) {
+  let r = 0
+  let hoy = 0
+  let ev = 0
+  let c = 0
+  r = []
+  hoy = cal_a_dias(f)
+  for ev in cal_eventos(f.anio) {
+    if cal_suelo(ev.minuto, 1440) == hoy { r.append(ev.texto) }
+  }
+  if hoy == cal_a_dias(cal_pascua(f.anio)) { r.append("domingo de Pascua") }
+  c = cal_chino_num(f)
+  if len(c) > 0 {
+    if c[1] == 1 && c[2] == 1 && c[3] == 0 { r.append("año nuevo chino") }
+  }
+  return r
+}
+
+if __main__ {
+  a = 2027
+  print("Pascua #{a}: #{cal_larga(cal_pascua(a))}")
+  print("Número áureo #{cal_numero_aureo(a)}, epacta #{cal_epacta(a)}")
+  for ev in cal_eventos(a) {
+    if !ev.texto.startsWith("luna ") { print(cal_texto_local(ev.minuto) + "  " + ev.texto) }
+  }
+}
+
+def cal_texto_local(m) {
+  let f = 0
+  let r = 0
+  f = cal_de_dias(cal_suelo(m, 1440))
+  r = cal_resto(m, 1440)
+  return "#{cal_corta(f)} #{cal_dos(r // 60)}:#{cal_dos(r % 60)}"
+}

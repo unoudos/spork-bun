@@ -61,6 +61,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   t = t + delta * 2.5 # Control de velocidad de la animación
   
   indice = 0

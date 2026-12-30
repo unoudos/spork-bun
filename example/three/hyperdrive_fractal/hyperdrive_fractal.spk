@@ -68,6 +68,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   t = t + delta * 2.0  # Velocidad del viaje espacial
 
   indice = 0

@@ -9,6 +9,7 @@ cube = null
 t    = 0.0
 
 def setup() {
+  global cube
   camera.position.z = 5
 
   geo  = BoxGeometry(1.5, 1.5, 1.5)
@@ -26,6 +27,7 @@ def setup() {
 }
 
 def draw(delta) {
+  global t
   if cube == null { return }
   t = t + delta
   cube.rotation.x = t * 0.5

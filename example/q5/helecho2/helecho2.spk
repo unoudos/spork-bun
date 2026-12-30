@@ -18,6 +18,7 @@ def windowResized() {
 }
 
 def recalcScale() {
+  global scale
   scale = min(width, height) / 12.0
 }
 
