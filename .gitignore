@@ -1,6 +1,7 @@
 # copias y binarios
 _copia_antes/
 *.exe
+/sporkc
 *.dll
 *.so
 *.bak

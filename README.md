@@ -20,7 +20,9 @@ Compilador de **Spork** (`.spk`) a **JavaScript para Bun**. Con un solo comando,
 | `#@pwa-and` | `adb` (platform-tools de Android) |
 | `python { }` | [uv](https://docs.astral.sh/uv/) |
 
-## Instalación (Windows)
+## Instalación
+
+En Windows:
 
 ```powershell
 cd spork-bun
@@ -31,6 +33,15 @@ xcopy libs C:\spork\libs /E /I /Y
 ```
 
 `C:\spork` tiene que estar en el PATH.
+
+En Linux:
+
+```sh
+sh deps.sh        # dependencias (sh deps.sh min: solo Bun)
+sh crea.sh
+mkdir -p ~/spork && cp -r sporkc spork-wasm.js libs ~/spork/
+export PATH="$HOME/spork:$PATH"   # para dejarlo fijo, en ~/.bashrc
+```
 
 ## Uso
 
