@@ -1,5 +1,5 @@
 # spork-bun
-Imaginate un lenguaje python/ruby like con {} para crear app js/html pues esa es la idea.
+Imagina un lenguaje al estilo de Python o Ruby, pero con llaves `{}`, para crear apps en JavaScript y HTML: esa es la idea.
 
 Compilador de **Spork** (`.spk`) a **JavaScript para Bun**. Con un solo comando, `sporkc`, salen:
 

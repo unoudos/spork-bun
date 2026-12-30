@@ -1,0 +1,23 @@
+# copias y binarios
+_copia_antes/
+*.exe
+*.dll
+*.so
+*.bak
+*.old
+
+# generado al compilar (los archivos ya seguidos por git no cambian)
+node_modules/
+bun.lock
+package.json
+*_htv/
+*_htx/
+*_html/
+*_pwa/
+*.html
+*.js
+*.wasm
+*.backend.ts
+*_server.ts
+.spk_pv.htv
+!spork-wasm.js
