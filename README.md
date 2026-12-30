@@ -68,3 +68,7 @@ sporkc build archivo.spk -o salida.js    # con otro nombre
 | `spork-wasm.js` | Ayudante para wasm: el compilador anterior empaquetado (generado) |
 | `wasm_entry.ts` | Fuente del ayudante y cómo regenerarlo |
 | `example\` | Ejemplos. No todos están probados con `spork-bun` |
+
+## Licencia
+
+[MIT](LICENSE)
