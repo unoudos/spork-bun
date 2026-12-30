@@ -19,6 +19,7 @@ import sporkCss from './core/libs/assets/spork.css' with { type: 'text' };
 setAssets({ sporkJs: sporkJs as unknown as string, sporkCss: sporkCss as unknown as string });
 
 const MARK = '// generado por spork-bun';
+const VERSION = '0.1.0';
 const USO = `uso:
   bun spork.ts run   archivo.spk [argumentos…]
   bun spork.ts build archivo.spk [-o salida.js]`;
@@ -339,6 +340,7 @@ function save(out: string, code: string): void {
 }
 
 const args = process.argv.slice(2);
+if (args[0] === '--version' || args[0] === '-V') { console.log('sporkc ' + VERSION); process.exit(0); }
 const cmd = args[0] === 'build' || args[0] === 'run' ? args.shift()! : 'run';
 const input = args.shift() ?? die(USO);
 const file = resolve(input);
