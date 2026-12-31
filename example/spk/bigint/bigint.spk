@@ -15,7 +15,7 @@ print(y)
 
 # cadena de multiplicaciones
 n = 1
-for i in 1..5 {
+for i in 1..=5 {
   n = bigint(n) * 2
 }
 print(n)

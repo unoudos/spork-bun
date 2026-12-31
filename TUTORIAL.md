@@ -34,6 +34,24 @@ print(doble(21))
 
 El valor de la última expresión es lo que devuelve la función.
 
+### Rangos y `case`
+
+`a..b` no incluye el final y `a..=b` sí, como en Rust y en spork-basic:
+
+```spk
+for i in 0..3  { print(i) }   # 0 1 2
+for i in 0..=3 { print(i) }   # 0 1 2 3
+
+n = 3
+case n {
+  when 1, 2  { print("bajo") }
+  when 3..=5 { print("medio") }
+  else       { print("otro") }
+}
+```
+
+La variable del `for` es nueva si ya había una con ese nombre: la de fuera no cambia.
+
 ### Variables locales y `global`
 
 Lo que asignas dentro de una `def` es **local**. Para cambiar una variable de fuera, decláralo:

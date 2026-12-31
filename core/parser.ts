@@ -954,12 +954,12 @@ export const TernaryParselet: InfixParselet = {
   },
 };
 
-// ── Range  ..  ... ────────────────────────────────────────────────────────────
+// ── Range  ..  ..=  ... ────────────────────────────────────────────────────────────
 
 export const RangeParselet: InfixParselet = {
   bp: BP.RANGE,
   parse(left, token, ctx): Node {
-    const op = token.value as '...' | '..';
+    const op = token.value as '...' | '..' | '..=';
     const to = ctx.parseExpr(BP.RANGE);
     return { type: 'RangeOp', op, from: left, to, line: token.line };
   },

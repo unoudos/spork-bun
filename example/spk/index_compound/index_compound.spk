@@ -25,7 +25,7 @@ print(h["b"])
 
 # En bucle
 counts = [0, 0, 0]
-for i in 0..2 {
+for i in 0..=2 {
   counts[i] += i * 2
 }
 print(counts[0])

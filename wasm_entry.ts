@@ -1,6 +1,6 @@
 // Fuente de spork-wasm.js. Se compila junto al compilador anterior (carpeta src/ del repositorio):
 //   git checkout a235a0b -- src
-//   en src/spork.ts: exportar main()  (export async function main)
+//   git apply spork-bun/wasm_src.patch      (rangos ..=, `for` sin pisar variables; ya exporta main)
 //   copiar este fichero a src/wasm_entry.ts
 //   cd src && bun build ./wasm_entry.ts --target=bun --outfile=../spork-bun/spork-wasm.js
 // Ayudante de sporkc para wasm: el compilador anterior de Spork (src/ en git) empaquetado.

@@ -6,7 +6,7 @@ def fib(n) {
   if n <= 1 { return n }
   a = 0
   b = 1
-  for i in 2..n {
+  for i in 2..=n {
     c = a + b
     a = b
     b = c
@@ -14,7 +14,7 @@ def fib(n) {
   return b
 }
 
-for i in 0..8 {
+for i in 0..=8 {
   print(fib(i))
 }
 

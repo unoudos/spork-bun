@@ -1,0 +1,253 @@
+diff --git a/src/spork.ts b/src/spork.ts
+index fe4073b..57f450d 100644
+--- a/src/spork.ts
++++ b/src/spork.ts
+@@ -1043,7 +1043,7 @@ by @uno_u_dos  ·  x.com/uno_u_dos  ·  github.com/unoudos
+ // OJO: main() NO se espera (sin `await` a nivel superior). Con TLA, el módulo seguiría "evaluándose" mientras corre main, y los
+ // `await import('./sketch' | './spork_zero' | …)` — que importan de vuelta './spork' — se quedaban esperando para siempre
+ // en el bundle (sporkc.js dentro de spork.exe): spkui veía spork.exe colgado y nunca abría la ventana de un .htv con q5/pixi.
+-async function main(): Promise<number> {
++export async function main(): Promise<number> {
+   const [cmd, ...args] = process.argv.slice(2);
+   // Los flags (--check, --no-check, --target=…, --port=…) valen en cualquier posición: `spork run --check x.spk` = `spork run x.spk --check`
+   const norm = cmd === 'run' || cmd === 'web' || cmd === 'watch';
+diff --git a/src/core/emitter_js.ts b/src/core/emitter_js.ts
+index 59de2af..a3853cf 100644
+--- a/src/core/emitter_js.ts
++++ b/src/core/emitter_js.ts
+@@ -251,7 +251,7 @@ const HELPERS: Record<string, string> = {
+   __memo: `const __memo = f => { const c = new Map(); return (...a) => { const k = JSON.stringify(a, (_, v) => typeof v === 'bigint' ? String(v) : v); if (c.has(k)) return c.get(k); const r = f(...a); c.set(k, r); return r; }; };`,
+ };
+ 
+-interface Scope { locals: Set<string>; fn: boolean }
++interface Scope { seen?: Set<string>; locals: Set<string>; fn: boolean }
+ 
+ class Emitter {
+   errors: string[] = [];
+@@ -404,7 +404,7 @@ class Emitter {
+       case 'Ternary': return `(${this.expr(n.test)} ? ${this.expr(n.consequent)} : ${this.expr(n.alternate)})`;
+       case 'RawExpr': if (/^(nil|None|null|\$null)$/.test(String(n.code ?? '').trim())) return 'null'; this.warnings.push('nodo no soportado como expresión: RawExpr'); return 'undefined';   // `state { x = nil }` llega como RawExpr("nil")
+       case 'NewInstance': return `new ${n.className}(${(n.args ?? []).map((a: any) => this.expr(a)).join(', ')})`;   // new Foo(x) / new ns.Foo(x)
+-      case 'RangeOp': this.helpers.add('__range'); return `__range(${this.expr(n.from)}, ${this.expr(n.to)}, ${n.op === '..'})`;
++      case 'RangeOp': this.helpers.add('__range'); return `__range(${this.expr(n.from)}, ${this.expr(n.to)}, ${n.op === '..='})`;
+       case 'IndexAccess': return `${this.expr(n.object)}[${this.expr(n.key)}]`;
+       case 'SliceAccess': {
+         const o = this.expr(n.object);
+@@ -507,6 +507,7 @@ class Emitter {
+       if (!this.warnings.includes(msg)) this.warnings.push(msg);
+     }
+     own.forEach(v => this.scope.locals.add(v));
++    params.forEach(v => (this.scope.seen ??= new Set()).add(v));
+     const decl = own.length ? `let ${own.map(san).join(', ')};\n` : '';
+     return `{\n${ind(decl + this.stmts(this.injectReturn(body)))}\n}`;
+   }
+@@ -727,6 +728,8 @@ class Emitter {
+   stmt0(n: any): string {
+     if (!n) return '';
+     const top = !this.scope.fn;
++    if (['Assign', 'TypedAssign', 'LocalVar'].includes(n.type)) (this.scope.seen ??= new Set()).add(n.name);
++    else if (n.type === 'DestructureAssign') (n.names ?? []).forEach((x: string) => (this.scope.seen ??= new Set()).add(x));
+     switch (n.type) {
+       case 'Assign': case 'TypedAssign': case 'LocalVar': {
+         const v = this.expr(n.value);
+@@ -819,18 +822,23 @@ class Emitter {
+ 
+   forLoop(n: any): string {
+     const v: string = n.var;
++    // ¿Ya había una variable con ese nombre (asignada antes, o un parámetro)? Entonces la del for es otra, que solo
++    // existe dentro del bucle, y la de fuera no cambia. Si no la había, se puede seguir leyendo al salir (p. ej. tras un break).
++    const shadow = !v.startsWith('[') && !!this.scope.seen?.has(v);
+     const body = this.stmts(n.body);
+     const sv = v.startsWith('[') ? v : san(v);
+     const top = !this.scope.fn;
+     let decl = '';
+     // Contador que solo vive dentro del bucle (no se reasigna ni se lee fuera): declaración propia con let/const.
+-    const own = top && !this.web && !v.startsWith('[') && !this.declared.has(v) && this.writeCount.get(v) === 1 && !this.usedOutside(v, n.body);
++    const own = shadow || (top && !this.web && !v.startsWith('[') && !this.declared.has(v) && this.writeCount.get(v) === 1 && !this.usedOutside(v, n.body));
++    // ¿la expresión nombra a la propia variable (`for x in range(x)`)? Hay que evaluarla antes, con la `x` de fuera.
++    const self = (code: string) => shadow && new RegExp(`(?<![\\w$.])${sv.replace(/\$/g, '\\$')}(?![\\w$])`).test(code);
+     if (!own && top && !v.startsWith('[') && !this.declared.has(v)) { this.declared.add(v); if (this.web) this.topVars.add(sv); else decl = `var ${sv};\n`; }
+     if (n.pairs) { this.helpers.add('__pairs'); return `for (let ${sv} of __pairs(${this.expr(n.iterable)})) {\n${ind(body)}\n}`; }
+     if (v.startsWith('[')) return `for (const ${sv} of ${this.expr(n.iterable)}) {\n${ind(body)}\n}`;
+     const it = n.iterable;
+     if (it.type === 'RangeOp') {
+-      const inc = it.op === '..';
++      const inc = it.op === '..=';
+       const f = this.expr(it.from), t = this.expr(it.to);
+       const up = inc ? '<=' : '<', down = inc ? '>=' : '>';
+       if (n.step) {   // for i in a..b step n: avanza |n| hacia b, suba o baje
+@@ -852,19 +860,22 @@ class Emitter {
+       if (isLit(a0) && isLit(a1)) {
+         return `${decl}for (${own ? 'let ' : ''}${sv} = ${a0}; ${sv} < ${a1}; ${sv}++) {\n${ind(body)}\n}`;
+       }
+-      if (own) return `for (let ${sv} = ${isLit(a0) ? a0 : `Number(${a0})`}, __t${k} = Number(${a1}); ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n}`;
++      if (own && !self(a0) && !self(a1)) return `for (let ${sv} = ${isLit(a0) ? a0 : `Number(${a0})`}, __t${k} = Number(${a1}); ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n}`;
++      if (own) return `{ const __f${k} = Number(${a0}), __t${k} = Number(${a1});\nfor (let ${sv} = __f${k}; ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n} }`;
+       return `${decl}{ const __t${k} = Number(${a1});\nfor (${sv} = Number(${a0}); ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n} }`;
+     }
+     let src = this.expr(it);
+     if (!this.isList(it) && !/^(Array\.from\(|\[|Object\.(keys|values|entries)\()/.test(src) && it.type !== 'ListLiteral' && it.type !== 'StringLiteral' && !(it.type === 'Literal' && /^["'`]/.test(String(it.value)))) { this.helpers.add('__iter'); src = `__iter(${src})`; }   // un hash recorre sus claves
+-    return `${decl}for (${own ? 'const ' : ''}${sv} of ${src}) {\n${ind(body)}\n}`;
++    if (self(src)) { const k = ++this.tmp; return `{ const __s${k} = ${src};\nfor (let ${sv} of __s${k}) {\n${ind(body)}\n} }`; }
++    // con `shadow`, `let`: el cuerpo puede reasignar la variable
++    return `${decl}for (${shadow ? 'let ' : own ? 'const ' : ''}${sv} of ${src}) {\n${ind(body)}\n}`;
+   }
+ 
+   caseStmt(n: any): string {
+     const id = `__sw${++this.tmp}`;
+     const arms = n.whens.map((w: any) => {
+       const conds = w.ranges.map((r: any) => r.type === 'RangeOp'
+-        ? `(${id} >= ${this.expr(r.from)} && ${id} ${r.op === '..' ? '<=' : '<'} ${this.expr(r.to)})`
++        ? `(${id} >= ${this.expr(r.from)} && ${id} ${r.op === '..=' ? '<=' : '<'} ${this.expr(r.to)})`
+         : `${id} === ${this.expr(r)}`).join(' || ');
+       return `if (${conds}) {\n${ind(this.stmts(w.body))}\n}`;
+     });
+diff --git a/src/core/lexer.ts b/src/core/lexer.ts
+index 33a553a..9f5ec4e 100644
+--- a/src/core/lexer.ts
++++ b/src/core/lexer.ts
+@@ -639,6 +639,12 @@ export function tokenize(code: string): Token[] {
+       continue;
+     }
+ 
++    // `a..=b` incluye el final; `a..b` y `a...b` no (como en Rust)
++    if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '=') {
++      tokens.push({ type: 'RANGE', value: '..=', line });
++      i += 3; continue;
++    }
++
+     if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '.') {
+       tokens.push({ type: 'RANGE', value: '...', line });
+       i += 3; continue;
+diff --git a/src/core/node.ts b/src/core/node.ts
+index 88673ff..a132857 100644
+--- a/src/core/node.ts
++++ b/src/core/node.ts
+@@ -37,7 +37,7 @@ export type Node =
+   | { type: 'UnaryOp'; op: string; argument: Node; line?: number }
+   | { type: 'PostfixOp'; op: '++' | '--'; argument: Node; line?: number }
+   | { type: 'PrefixIncDec'; op: '++' | '--'; argument: Node; line?: number }
+-  | { type: 'RangeOp'; op: '...' | '..'; from: Node; to: Node; line?: number }
++  | { type: 'RangeOp'; op: '...' | '..' | '..='; from: Node; to: Node; line?: number }
+   | { type: 'ArrayLiteral'; elements: Node[]; line?: number }
+   | { type: 'TupleLiteral'; elements: Node[]; line?: number }
+   | { type: 'HashLiteral'; pairs: Array<[Node, Node]>; line?: number }
+diff --git a/src/core/parser.ts b/src/core/parser.ts
+index bade43f..25676c4 100644
+--- a/src/core/parser.ts
++++ b/src/core/parser.ts
+@@ -966,7 +966,7 @@ export const TernaryParselet: InfixParselet = {
+ export const RangeParselet: InfixParselet = {
+   bp: BP.RANGE,
+   parse(left, token, ctx): Node {
+-    const op = token.value as '...' | '..';
++    const op = token.value as '...' | '..' | '..=';
+     const to = ctx.parseExpr(BP.RANGE);
+     return { type: 'RangeOp', op, from: left, to, line: token.line };
+   },
+diff --git a/src/emitter_rs.ts b/src/emitter_rs.ts
+index b3ae454..2dd28bf 100644
+--- a/src/emitter_rs.ts
++++ b/src/emitter_rs.ts
+@@ -1954,7 +1954,7 @@ function annotateForLoops(stmts: any[]): void {
+ 
+ /** Si `iter` es un rango `a..b` / `a...b` / `range(a[,b])`: {from,to,inclusive} (nodos). */
+ function rangeParts(iter: any, ctx: RustCtx): { from: any; to: any; inclusive: boolean; step?: any } | null {
+-  if (iter?.type === 'RangeOp') return { from: iter.from, to: iter.to, inclusive: iter.op === '..' };
++  if (iter?.type === 'RangeOp') return { from: iter.from, to: iter.to, inclusive: iter.op === '..=' };
+   if (iter?.type === 'Call' && iter.name === 'range' && !iter.isMethod && !ctx.userFns.has('range')) {
+     const a = iter.args as any[];
+     if (a.length === 1) return { from: { type: 'Literal', value: '0' }, to: a[0], inclusive: false };
+@@ -2522,7 +2522,7 @@ function emitStmt0(node: Node, ctx: RustCtx, depth: number): string {
+         ].filter(Boolean).join('\n');
+       }
+       const iter = (n as any).step && n.iterable?.type === 'RangeOp'
+-        ? `spork_range_stepped(&${emitExpr(n.iterable.from, ctx, depth)}, &${emitExpr(n.iterable.to, ctx, depth)}, &${emitExpr((n as any).step, ctx, depth)}, ${n.iterable.op === '..'})`
++        ? `spork_range_stepped(&${emitExpr(n.iterable.from, ctx, depth)}, &${emitExpr(n.iterable.to, ctx, depth)}, &${emitExpr((n as any).step, ctx, depth)}, ${n.iterable.op === '..='})`
+         : emitExpr(n.iterable, ctx, depth);
+       const alreadyHoisted = ctx.isDeclared(n.var);
+       if (!alreadyHoisted) ctx.declare(n.var);
+@@ -2582,7 +2582,7 @@ function emitStmt0(node: Node, ctx: RustCtx, depth: number): string {
+       for (const when of n.whens ?? []) {
+         const conds = (when.ranges as Node[]).map(r => {
+           const rn = r as any;
+-          if (rn.type === 'RangeLiteral' || rn.op === '..' || rn.op === '...') {
++          if (rn.type === 'RangeLiteral' || rn.op === '..=' || rn.op === '..' || rn.op === '...') {
+             return `spork_truthy(&spork_include_q(&${emitExpr(r, ctx, depth)}, &${tmp}))`;
+           }
+           return `spork_eq(&${tmp}, &${emitExpr(r, ctx, depth)})`;
+@@ -2997,7 +2997,7 @@ function emitExpr(node: Node, ctx: RustCtx, depth = 0): string {
+     case 'RangeOp': {
+       const from = emitExpr(n.from, ctx, depth);
+       const to   = emitExpr(n.to,   ctx, depth);
+-      const incl = n.op === '...' ? 'false' : 'true';
++      const incl = n.op === '..=' ? 'true' : 'false';
+       return `spork_range(&${from}, &${to}, ${incl})`;
+     }
+ 
+diff --git a/src/rs_numemit.ts b/src/rs_numemit.ts
+index 6607b5a..7acfa54 100644
+--- a/src/rs_numemit.ts
++++ b/src/rs_numemit.ts
+@@ -209,7 +209,7 @@ function stmt(s: any, env: Env, pad: string): string[] {
+       if (r?.type !== 'RangeOp' || r.step || typeof s.var !== 'string') return uns('for no soportado');
+       const v = varTy(s.var, env);
+       if (!v || v.kind === 'param' || v.t !== 'f64') return uns('variable de bucle');
+-      const extra = r.op === '..' ? 1 : 0;   // `a..b` incluye b, `a...b` lo excluye (igual que el emisor genérico)
++      const extra = r.op === '..=' ? 1 : 0;   // solo `a..=b` incluye b (igual que el emisor genérico)
+       const id = rid(s.var), f = `__f${pad.length}`, t = `__t${pad.length}`;
+       const asg = v.kind === 'global' ? (env.used.add(s.var), env.writes.add(s.var), `${gname(s.var)}.with(|__g| __g.set(__x));`) : `${id} = __x;`;
+       return [`${pad}{ let ${f}: i64 = (${ne(r.from, env)}) as i64; let ${t}: i64 = (${ne(r.to, env)}) as i64;`,
+diff --git a/src/rs_typed.ts b/src/rs_typed.ts
+index 83ebc9d..2aab1ca 100644
+--- a/src/rs_typed.ts
++++ b/src/rs_typed.ts
+@@ -895,7 +895,7 @@ function emitTyped1(ast0: any, opts?: { wasm?: boolean }): TypedOut {
+         if (r.type === 'Call' && !r.isMethod) return vecFn(r.name, n.left, r.args ?? []);
+         err('pipe: lado derecho no soportado'); return { t: U, c: '()' };
+       }
+-      case 'RangeOp': { const a = ex(n.from), b = ex(n.to); usesRng = true; return { t: { k: 'vec', el: I }, c: `__rng(${unp(a.c)}, ${unp(b.c)}, ${n.op === '..'}).collect::<Vec<i64>>()` }; }
++      case 'RangeOp': { const a = ex(n.from), b = ex(n.to); usesRng = true; return { t: { k: 'vec', el: I }, c: `__rng(${unp(a.c)}, ${unp(b.c)}, ${n.op === '..='}).collect::<Vec<i64>>()` }; }
+       case 'Call': return call(n);
+     }
+     err(`nodo no soportado en expresión: ${n.type}`); return { t: U, c: '()' };
+@@ -1466,7 +1466,7 @@ function emitTyped1(ast0: any, opts?: { wasm?: boolean }): TypedOut {
+         const lit = (r: any) => r.type === 'Literal' ? String(r.value) : null;
+         const whens: any[] = n.whens ?? [];
+         // match idiomático para enteros y textos con patrones literales
+-        const intPat = (r: any) => r.type === 'RangeOp' ? (lit(r.from) && lit(r.to) && /^-?\d+$/.test(lit(r.from)!) && /^-?\d+$/.test(lit(r.to)!) && Number(lit(r.from)) <= Number(lit(r.to)) ? `${lit(r.from)}${r.op === '..' ? '..=' : '..'}${lit(r.to)}` : null) : (lit(r) && /^-?\d+$/.test(lit(r)!) ? lit(r) : null);
++        const intPat = (r: any) => r.type === 'RangeOp' ? (lit(r.from) && lit(r.to) && /^-?\d+$/.test(lit(r.from)!) && /^-?\d+$/.test(lit(r.to)!) && Number(lit(r.from)) <= Number(lit(r.to)) ? `${lit(r.from)}${r.op === '..=' ? '..=' : '..'}${lit(r.to)}` : null) : (lit(r) && /^-?\d+$/.test(lit(r)!) ? lit(r) : null);
+         const strPat = (r: any) => { const v = lit(r); return v && /^["']/.test(v) ? `"${v.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"` : null; };
+         const pats = (f: (r: any) => string | null) => whens.map(w => (w.ranges as any[]).map(f));
+         const mk = sj.t.k === 'int' ? intPat : sj.t.k === 'str' ? strPat : null;
+@@ -1480,7 +1480,7 @@ function emitTyped1(ast0: any, opts?: { wasm?: boolean }): TypedOut {
+         let o = own ? `${ind}{\n${ind}    let __s = ${unp(sj.c)};\n` : ''; const I2 = own ? ind + '    ' : ind; let first = true;
+         const cond = (r: any): string => {
+           if (r.type === 'RangeOp' && !num(sj.t)) { err('when con rango sobre un valor no numérico'); return ''; }
+-          if (r.type === 'RangeOp') { const a = ex(r.from), b = ex(r.to); const w = num(sj.t) && num(a.t) && num(b.t) ? wider(sj.t, wider(a.t, b.t)) : sj.t; return `(${recv(unp(conv(a.c, a.t, w)))}${r.op === '..' ? '..=' : '..'}${recv(unp(conv(b.c, b.t, w)))}).contains(&${conv(sv, sj.t, w)})`; }
++          if (r.type === 'RangeOp') { const a = ex(r.from), b = ex(r.to); const w = num(sj.t) && num(a.t) && num(b.t) ? wider(sj.t, wider(a.t, b.t)) : sj.t; return `(${recv(unp(conv(a.c, a.t, w)))}${r.op === '..=' ? '..=' : '..'}${recv(unp(conv(b.c, b.t, w)))}).contains(&${conv(sv, sj.t, w)})`; }
+           const x = ex(r); const w = num(sj.t) && num(x.t) ? wider(sj.t, x.t) : sj.t; return `${conv(sv, sj.t, w)} == ${conv(x.c, x.t, w)}`;
+         };
+         for (const w of whens) {
+@@ -1536,17 +1536,17 @@ function emitTyped1(ast0: any, opts?: { wasm?: boolean }): TypedOut {
+             if (stp.t.k !== 'int' && stp.t.k !== 'float') { err('for … step con paso no numérico en el camino tipado'); return ''; }
+             if (stp.t.k === 'float' || a.t.k === 'float' || b.t.k === 'float') {
+               usesRngF = true; const bf = body(F);
+-              return `${ind}for ${lvDecl} in __rngf(${unp(conv(a.c, a.t, F))}, ${unp(conv(b.c, b.t, F))}, ${unp(conv(stp.c, stp.t, F))}, ${it.op === '..'}) {\n${bf}${ind}}\n`;
++              return `${ind}for ${lvDecl} in __rngf(${unp(conv(a.c, a.t, F))}, ${unp(conv(b.c, b.t, F))}, ${unp(conv(stp.c, stp.t, F))}, ${it.op === '..='}) {\n${bf}${ind}}\n`;
+             }
+             const bs = body(I); usesRng = true;
+-            return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === '..'}).step_by((${unp(stp.c)}).unsigned_abs().max(1) as usize) {\n${bs}${ind}}\n`;
++            return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === '..='}).step_by((${unp(stp.c)}).unsigned_abs().max(1) as usize) {\n${bs}${ind}}\n`;
+           }
+           const bd = body(I);
+           const lit = (x: any) => x.type === 'Literal' && /^-?\d+$/.test(x.value);
+           if (lit(it.from) && lit(it.to) && Number(it.from.value) <= Number(it.to.value))
+-            return `${ind}for ${lvDecl} in ${a.c}${it.op === '..' ? '..=' : '..'}${b.c} {\n${bd}${ind}}\n`;
++            return `${ind}for ${lvDecl} in ${a.c}${it.op === '..=' ? '..=' : '..'}${b.c} {\n${bd}${ind}}\n`;
+           usesRng = true;
+-          return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === '..'}) {\n${bd}${ind}}\n`;
++          return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === '..='}) {\n${bd}${ind}}\n`;
+         }
+         if (it.type === 'Call' && it.name === 'range' && !it.isMethod && it.args.length >= 1 && it.args.length <= 3) {
+           const as = it.args.map(ex); const [a, b, st] = as.length === 1 ? [{ t: I, c: '0' }, as[0]] : as;

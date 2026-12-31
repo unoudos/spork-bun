@@ -259,7 +259,7 @@ const HELPERS: Record<string, string> = {
   __memo: `const __memo = f => { const c = new Map(); return (...a) => { const k = JSON.stringify(a, (_, v) => typeof v === 'bigint' ? String(v) : v); if (c.has(k)) return c.get(k); const r = f(...a); c.set(k, r); return r; }; };`,
 };
 
-interface Scope { locals: Set<string>; fn: boolean }
+interface Scope { seen?: Set<string>; locals: Set<string>; fn: boolean }
 
 class Emitter {
   errors: string[] = [];
@@ -403,7 +403,7 @@ class Emitter {
       case 'Ternary': return `(${this.expr(n.test)} ? ${this.expr(n.consequent)} : ${this.expr(n.alternate)})`;
       case 'RawExpr': if (/^(nil|None|null|\$null)$/.test(String(n.code ?? '').trim())) return 'null'; this.warnings.push('nodo no soportado como expresión: RawExpr'); return 'undefined';   // `state { x = nil }` llega como RawExpr("nil")
       case 'NewInstance': return `new ${n.className}(${(n.args ?? []).map((a: any) => this.expr(a)).join(', ')})`;   // new Foo(x) / new ns.Foo(x)
-      case 'RangeOp': this.helpers.add('__range'); return `__range(${this.expr(n.from)}, ${this.expr(n.to)}, ${n.op === '..'})`;
+      case 'RangeOp': this.helpers.add('__range'); return `__range(${this.expr(n.from)}, ${this.expr(n.to)}, ${n.op === '..='})`;
       case 'IndexAccess': return `${this.expr(n.object)}[${this.expr(n.key)}]`;
       case 'SliceAccess': {
         const o = this.expr(n.object);
@@ -497,6 +497,7 @@ class Emitter {
     if (isDef && !this.inLib) for (const v of own) if (this.globals.has(v) && !loops.has(v) && !this.isLocalVarDecl(body, v))
       this.warnings.push(`'${v}' es local en ${this.fnName}() y hay otra fuera: usa 'global ${v}' para cambiarla, o 'let ${v}'`);
     own.forEach(v => this.scope.locals.add(v));
+    params.forEach(v => (this.scope.seen ??= new Set()).add(v));
     const decl = own.length ? `let ${own.map(san).join(', ')};\n` : '';
     return `{\n${ind(decl + this.stmts(this.injectReturn(body)))}\n}`;
   }
@@ -707,6 +708,8 @@ class Emitter {
   stmt0(n: any): string {
     if (!n) return '';
     const top = !this.scope.fn;
+    if (['Assign', 'TypedAssign', 'LocalVar'].includes(n.type)) (this.scope.seen ??= new Set()).add(n.name);
+    else if (n.type === 'DestructureAssign') (n.names ?? []).forEach((x: string) => (this.scope.seen ??= new Set()).add(x));
     switch (n.type) {
       case 'Assign': case 'TypedAssign': case 'LocalVar': {
         const v = this.expr(n.value);
@@ -832,17 +835,22 @@ class Emitter {
 
   forLoop(n: any): string {
     const v: string = n.var;
+    // ¿Ya había una variable con ese nombre (asignada antes, o un parámetro)? Entonces la del for es otra, que solo
+    // existe dentro del bucle, y la de fuera no cambia. Si no la había, se puede seguir leyendo al salir (p. ej. tras un break).
+    const shadow = !v.startsWith('[') && !!this.scope.seen?.has(v);
     const body = this.stmts(n.body);
     const sv = v.startsWith('[') ? v : san(v);
     const top = !this.scope.fn;
     let decl = '';
     // Contador que solo vive dentro del bucle (no se reasigna ni se lee fuera): declaración propia con let/const.
-    const own = top && !this.web && !v.startsWith('[') && !this.declared.has(v) && this.writeCount.get(v) === 1 && !this.usedOutside(v, n.body);
+    const own = shadow || (top && !this.web && !v.startsWith('[') && !this.declared.has(v) && this.writeCount.get(v) === 1 && !this.usedOutside(v, n.body));
+    // ¿la expresión nombra a la propia variable (`for x in range(x)`)? Hay que evaluarla antes, con la `x` de fuera.
+    const self = (code: string) => shadow && Array.from(code.matchAll(/(?<![\p{L}\p{N}_$.])[\p{L}\p{N}_$]+/gu), m => m[0]).includes(sv);
     if (!own && top && !v.startsWith('[') && !this.declared.has(v)) { this.declared.add(v); if (this.web) this.topVars.add(sv); else decl = `var ${sv};\n`; }
     if (v.startsWith('[')) return `for (const ${sv} of ${this.expr(n.iterable)}) {\n${ind(body)}\n}`;
     const it = n.iterable;
     if (it.type === 'RangeOp') {
-      const inc = it.op === '..';
+      const inc = it.op === '..=';
       const f = this.expr(it.from), t = this.expr(it.to);
       const up = inc ? '<=' : '<', down = inc ? '>=' : '>';
       if (n.step) {   // for i in a..b step n: avanza |n| hacia b, suba o baje
@@ -864,17 +872,21 @@ class Emitter {
       if (isLit(a0) && isLit(a1)) {
         return `${decl}for (${own ? 'let ' : ''}${sv} = ${a0}; ${sv} < ${a1}; ${sv}++) {\n${ind(body)}\n}`;
       }
-      if (own) return `for (let ${sv} = ${isLit(a0) ? a0 : `Number(${a0})`}, __t${k} = Number(${a1}); ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n}`;
+      if (own && !self(a0) && !self(a1)) return `for (let ${sv} = ${isLit(a0) ? a0 : `Number(${a0})`}, __t${k} = Number(${a1}); ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n}`;
+      if (own) return `{ const __f${k} = Number(${a0}), __t${k} = Number(${a1});\nfor (let ${sv} = __f${k}; ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n} }`;
       return `${decl}{ const __t${k} = Number(${a1});\nfor (${sv} = Number(${a0}); ${sv} < __t${k}; ${sv}++) {\n${ind(body)}\n} }`;
     }
-    return `${decl}for (${own ? 'const ' : ''}${sv} of ${this.expr(it)}) {\n${ind(body)}\n}`;
+    const src = this.expr(it);
+    if (self(src)) { const k = ++this.tmp; return `{ const __s${k} = ${src};\nfor (let ${sv} of __s${k}) {\n${ind(body)}\n} }`; }
+    // con `shadow`, `let`: el cuerpo puede reasignar la variable
+    return `${decl}for (${shadow ? 'let ' : own ? 'const ' : ''}${sv} of ${src}) {\n${ind(body)}\n}`;
   }
 
   caseStmt(n: any): string {
     const id = `__sw${++this.tmp}`;
     const arms = n.whens.map((w: any) => {
       const conds = w.ranges.map((r: any) => r.type === 'RangeOp'
-        ? `(${id} >= ${this.expr(r.from)} && ${id} ${r.op === '..' ? '<=' : '<'} ${this.expr(r.to)})`
+        ? `(${id} >= ${this.expr(r.from)} && ${id} ${r.op === '..=' ? '<=' : '<'} ${this.expr(r.to)})`
         : `${id} === ${this.expr(r)}`).join(' || ');
       return `if (${conds}) {\n${ind(this.stmts(w.body))}\n}`;
     });

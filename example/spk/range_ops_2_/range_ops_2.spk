@@ -2,35 +2,35 @@
 # 22_range_ops.spk — Operadores de rango .. y ...
 
 # Rango inclusivo ascendente
-print(array(1..5))
+print(array(1..=5))
 
 # Rango exclusivo ascendente
-print(array(1..5))
+print(array(1..=5))
 
 # Rango en for
 total = 0
-for i in 1..10 {
+for i in 1..=10 {
   total += i
 }
 print(total)
 #@py
 # Rango con filter
-pares = filter(array(1..10), ->(x) { x % 2 == 0 })
+pares = filter(array(1..=10), ->(x) { x % 2 == 0 })
 print(pares)
 
 # length de rango
-print(length(1..8))
+print(length(1..=8))
 
 # range() con paso explícito
 print(array(range(0, 10, 2)))
 
 # Rango descendente — paso inferido automáticamente
-print(array(5..1))
-print(array(3..0))
+print(array(5..=1))
+print(array(3..=0))
 
 # Rango descendente en for
 resultado = []
-for i in 5..1 {
+for i in 5..=1 {
   push(resultado, i)
 }
 print(resultado)

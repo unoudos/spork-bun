@@ -14,7 +14,7 @@ def dibujar_cuadrado() {
     goto(-paso / 2, -paso / 2)
     seth(0)
     pd()
-    for i in 0..3 { fd(paso); rt(90) }
+    for i in 0..=3 { fd(paso); rt(90) }
 }
 
 def dibujar_triangulo() {
@@ -23,7 +23,7 @@ def dibujar_triangulo() {
     goto(-paso / 2, -paso / 3)
     seth(0)
     pd()
-    for i in 0..2 { fd(paso); rt(120) }
+    for i in 0..=2 { fd(paso); rt(120) }
 }
 
 def dibujar_estrella() {
@@ -32,7 +32,7 @@ def dibujar_estrella() {
     goto(-paso / 2, 0)
     seth(0)
     pd()
-    for i in 0..4 { fd(paso); rt(144) }
+    for i in 0..=4 { fd(paso); rt(144) }
 }
 
 def dibujar_octagono() {
@@ -41,7 +41,7 @@ def dibujar_octagono() {
     goto(-paso / 2, paso / 2)
     seth(0)
     pd()
-    for i in 0..7 { fd(paso); rt(45) }
+    for i in 0..=7 { fd(paso); rt(45) }
 }
 
 def dibujar_espiral() {

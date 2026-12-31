@@ -7,6 +7,6 @@ wasm {
   }
 }
 
-for escaque in 1..65 {
+for escaque in 1..=65 {
   print("Escaque #{escaque}: #{granos_en_escaque(escaque)}")
 }

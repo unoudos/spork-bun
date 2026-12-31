@@ -685,6 +685,12 @@ export function tokenize(code: string): Token[] {
       continue;
     }
 
+    // `a..=b` incluye el final; `a..b` y `a...b` no (como en Rust)
+    if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '=') {
+      tokens.push({ type: 'RANGE', value: '..=', line });
+      i += 3; continue;
+    }
+
     if (ch === '.' && code[i + 1] === '.' && code[i + 2] === '.') {
       tokens.push({ type: 'RANGE', value: '...', line });
       i += 3; continue;

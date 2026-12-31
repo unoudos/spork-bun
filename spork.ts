@@ -19,7 +19,7 @@ import sporkCss from './core/libs/assets/spork.css' with { type: 'text' };
 setAssets({ sporkJs: sporkJs as unknown as string, sporkCss: sporkCss as unknown as string });
 
 const MARK = '// generado por spork-bun';
-const VERSION = '0.1.0';
+const VERSION = '0.7.1';
 const USO = `uso:
   bun spork.ts run   archivo.spk [argumentos…]
   bun spork.ts build archivo.spk [-o salida.js]`;

@@ -38,7 +38,7 @@ export type Node =
   | { type: 'UnaryOp'; op: string; argument: Node; line?: number }
   | { type: 'PostfixOp'; op: '++' | '--'; argument: Node; line?: number }
   | { type: 'PrefixIncDec'; op: '++' | '--'; argument: Node; line?: number }
-  | { type: 'RangeOp'; op: '...' | '..'; from: Node; to: Node; line?: number }
+  | { type: 'RangeOp'; op: '...' | '..' | '..='; from: Node; to: Node; line?: number }
   | { type: 'ArrayLiteral'; elements: Node[]; line?: number }
   | { type: 'TupleLiteral'; elements: Node[]; line?: number }
   | { type: 'HashLiteral'; pairs: Array<[Node, Node]>; line?: number }

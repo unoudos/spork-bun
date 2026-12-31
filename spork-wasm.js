@@ -3689,6 +3689,11 @@ function tokenize(code) {
       tokens.push({ type: "NUMBER", value: num, line });
       continue;
     }
+    if (ch === "." && code[i + 1] === "." && code[i + 2] === "=") {
+      tokens.push({ type: "RANGE", value: "..=", line });
+      i += 3;
+      continue;
+    }
     if (ch === "." && code[i + 1] === "." && code[i + 2] === ".") {
       tokens.push({ type: "RANGE", value: "...", line });
       i += 3;
@@ -9531,7 +9536,7 @@ class Emitter {
         return `new ${n.className}(${(n.args ?? []).map((a) => this.expr(a)).join(", ")})`;
       case "RangeOp":
         this.helpers.add("__range");
-        return `__range(${this.expr(n.from)}, ${this.expr(n.to)}, ${n.op === ".."})`;
+        return `__range(${this.expr(n.from)}, ${this.expr(n.to)}, ${n.op === "..="})`;
       case "IndexAccess":
         return `${this.expr(n.object)}[${this.expr(n.key)}]`;
       case "SliceAccess": {
@@ -9691,6 +9696,7 @@ ${ind(this.stmts(body))}
         this.warnings.push(msg);
     }
     own.forEach((v) => this.scope.locals.add(v));
+    params.forEach((v) => (this.scope.seen ??= new Set).add(v));
     const decl = own.length ? `let ${own.map(san).join(", ")};
 ` : "";
     return `{
@@ -10055,6 +10061,10 @@ ${ind(decl + this.stmts(this.injectReturn(body)))}
     if (!n)
       return "";
     const top = !this.scope.fn;
+    if (["Assign", "TypedAssign", "LocalVar"].includes(n.type))
+      (this.scope.seen ??= new Set).add(n.name);
+    else if (n.type === "DestructureAssign")
+      (n.names ?? []).forEach((x) => (this.scope.seen ??= new Set).add(x));
     switch (n.type) {
       case "Assign":
       case "TypedAssign":
@@ -10211,11 +10221,13 @@ ${ind(this.stmts(n.ensure))}
   }
   forLoop(n) {
     const v = n.var;
+    const shadow = !v.startsWith("[") && !!this.scope.seen?.has(v);
     const body = this.stmts(n.body);
     const sv = v.startsWith("[") ? v : san(v);
     const top = !this.scope.fn;
     let decl = "";
-    const own = top && !this.web && !v.startsWith("[") && !this.declared.has(v) && this.writeCount.get(v) === 1 && !this.usedOutside(v, n.body);
+    const own = shadow || top && !this.web && !v.startsWith("[") && !this.declared.has(v) && this.writeCount.get(v) === 1 && !this.usedOutside(v, n.body);
+    const self = (code) => shadow && new RegExp(`(?<![\\w$.])${sv.replace(/\$/g, "\\$")}(?![\\w$])`).test(code);
     if (!own && top && !v.startsWith("[") && !this.declared.has(v)) {
       this.declared.add(v);
       if (this.web)
@@ -10236,7 +10248,7 @@ ${ind(body)}
 }`;
     const it = n.iterable;
     if (it.type === "RangeOp") {
-      const inc = it.op === "..";
+      const inc = it.op === "..=";
       const f = this.expr(it.from), t = this.expr(it.to);
       const up = inc ? "<=" : "<", down = inc ? ">=" : ">";
       if (n.step) {
@@ -10276,10 +10288,15 @@ ${ind(body)}
 ${ind(body)}
 }`;
       }
-      if (own)
+      if (own && !self(a0) && !self(a1))
         return `for (let ${sv} = ${isLit(a0) ? a0 : `Number(${a0})`}, __t${k} = Number(${a1}); ${sv} < __t${k}; ${sv}++) {
 ${ind(body)}
 }`;
+      if (own)
+        return `{ const __f${k} = Number(${a0}), __t${k} = Number(${a1});
+for (let ${sv} = __f${k}; ${sv} < __t${k}; ${sv}++) {
+${ind(body)}
+} }`;
       return `${decl}{ const __t${k} = Number(${a1});
 for (${sv} = Number(${a0}); ${sv} < __t${k}; ${sv}++) {
 ${ind(body)}
@@ -10290,14 +10307,21 @@ ${ind(body)}
       this.helpers.add("__iter");
       src = `__iter(${src})`;
     }
-    return `${decl}for (${own ? "const " : ""}${sv} of ${src}) {
+    if (self(src)) {
+      const k = ++this.tmp;
+      return `{ const __s${k} = ${src};
+for (let ${sv} of __s${k}) {
+${ind(body)}
+} }`;
+    }
+    return `${decl}for (${shadow ? "let " : own ? "const " : ""}${sv} of ${src}) {
 ${ind(body)}
 }`;
   }
   caseStmt(n) {
     const id = `__sw${++this.tmp}`;
     const arms = n.whens.map((w) => {
-      const conds = w.ranges.map((r) => r.type === "RangeOp" ? `(${id} >= ${this.expr(r.from)} && ${id} ${r.op === ".." ? "<=" : "<"} ${this.expr(r.to)})` : `${id} === ${this.expr(r)}`).join(" || ");
+      const conds = w.ranges.map((r) => r.type === "RangeOp" ? `(${id} >= ${this.expr(r.from)} && ${id} ${r.op === "..=" ? "<=" : "<"} ${this.expr(r.to)})` : `${id} === ${this.expr(r)}`).join(" || ");
       return `if (${conds}) {
 ${ind(this.stmts(w.body))}
 }`;
@@ -15466,7 +15490,7 @@ function emitTyped1(ast0, opts) {
       case "RangeOp": {
         const a = ex(n.from), b = ex(n.to);
         usesRng = true;
-        return { t: { k: "vec", el: I }, c: `__rng(${unp(a.c)}, ${unp(b.c)}, ${n.op === ".."}).collect::<Vec<i64>>()` };
+        return { t: { k: "vec", el: I }, c: `__rng(${unp(a.c)}, ${unp(b.c)}, ${n.op === "..="}).collect::<Vec<i64>>()` };
       }
       case "Call":
         return call(n);
@@ -16556,7 +16580,7 @@ function emitTyped1(ast0, opts) {
         const sj = ex(n.subject);
         const lit = (r) => r.type === "Literal" ? String(r.value) : null;
         const whens = n.whens ?? [];
-        const intPat = (r) => r.type === "RangeOp" ? lit(r.from) && lit(r.to) && /^-?\d+$/.test(lit(r.from)) && /^-?\d+$/.test(lit(r.to)) && Number(lit(r.from)) <= Number(lit(r.to)) ? `${lit(r.from)}${r.op === ".." ? "..=" : ".."}${lit(r.to)}` : null : lit(r) && /^-?\d+$/.test(lit(r)) ? lit(r) : null;
+        const intPat = (r) => r.type === "RangeOp" ? lit(r.from) && lit(r.to) && /^-?\d+$/.test(lit(r.from)) && /^-?\d+$/.test(lit(r.to)) && Number(lit(r.from)) <= Number(lit(r.to)) ? `${lit(r.from)}${r.op === "..=" ? "..=" : ".."}${lit(r.to)}` : null : lit(r) && /^-?\d+$/.test(lit(r)) ? lit(r) : null;
         const strPat = (r) => {
           const v = lit(r);
           return v && /^["']/.test(v) ? `"${v.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, "\\\"")}"` : null;
@@ -16592,7 +16616,7 @@ ${ind}    let __s = ${unp(sj.c)};
           if (r.type === "RangeOp") {
             const a = ex(r.from), b = ex(r.to);
             const w = num(sj.t) && num(a.t) && num(b.t) ? wider(sj.t, wider(a.t, b.t)) : sj.t;
-            return `(${recv3(unp(conv(a.c, a.t, w)))}${r.op === ".." ? "..=" : ".."}${recv3(unp(conv(b.c, b.t, w)))}).contains(&${conv(sv, sj.t, w)})`;
+            return `(${recv3(unp(conv(a.c, a.t, w)))}${r.op === "..=" ? "..=" : ".."}${recv3(unp(conv(b.c, b.t, w)))}).contains(&${conv(sv, sj.t, w)})`;
           }
           const x = ex(r);
           const w = num(sj.t) && num(x.t) ? wider(sj.t, x.t) : sj.t;
@@ -16725,24 +16749,24 @@ ${block(n.body, ind + "    ")}${ind}}
             if (stp.t.k === "float" || a.t.k === "float" || b.t.k === "float") {
               usesRngF = true;
               const bf = body(F);
-              return `${ind}for ${lvDecl} in __rngf(${unp(conv(a.c, a.t, F))}, ${unp(conv(b.c, b.t, F))}, ${unp(conv(stp.c, stp.t, F))}, ${it.op === ".."}) {
+              return `${ind}for ${lvDecl} in __rngf(${unp(conv(a.c, a.t, F))}, ${unp(conv(b.c, b.t, F))}, ${unp(conv(stp.c, stp.t, F))}, ${it.op === "..="}) {
 ${bf}${ind}}
 `;
             }
             const bs = body(I);
             usesRng = true;
-            return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === ".."}).step_by((${unp(stp.c)}).unsigned_abs().max(1) as usize) {
+            return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === "..="}).step_by((${unp(stp.c)}).unsigned_abs().max(1) as usize) {
 ${bs}${ind}}
 `;
           }
           const bd = body(I);
           const lit = (x) => x.type === "Literal" && /^-?\d+$/.test(x.value);
           if (lit(it.from) && lit(it.to) && Number(it.from.value) <= Number(it.to.value))
-            return `${ind}for ${lvDecl} in ${a.c}${it.op === ".." ? "..=" : ".."}${b.c} {
+            return `${ind}for ${lvDecl} in ${a.c}${it.op === "..=" ? "..=" : ".."}${b.c} {
 ${bd}${ind}}
 `;
           usesRng = true;
-          return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === ".."}) {
+          return `${ind}for ${lvDecl} in __rng(${unp(conv(a.c, a.t, I))}, ${unp(conv(b.c, b.t, I))}, ${it.op === "..="}) {
 ${bd}${ind}}
 `;
         }
@@ -18249,7 +18273,7 @@ function stmt(s, env, pad) {
       const v = varTy(s.var, env);
       if (!v || v.kind === "param" || v.t !== "f64")
         return uns("variable de bucle");
-      const extra = r.op === ".." ? 1 : 0;
+      const extra = r.op === "..=" ? 1 : 0;
       const id = rid(s.var), f = `__f${pad.length}`, t = `__t${pad.length}`;
       const asg = v.kind === "global" ? (env.used.add(s.var), env.writes.add(s.var), `${gname(s.var)}.with(|__g| __g.set(__x));`) : `${id} = __x;`;
       return [
@@ -20725,7 +20749,7 @@ function annotateForLoops(stmts) {
 }
 function rangeParts(iter, ctx) {
   if (iter?.type === "RangeOp")
-    return { from: iter.from, to: iter.to, inclusive: iter.op === ".." };
+    return { from: iter.from, to: iter.to, inclusive: iter.op === "..=" };
   if (iter?.type === "Call" && iter.name === "range" && !iter.isMethod && !ctx.userFns.has("range")) {
     const a = iter.args;
     if (a.length === 1)
@@ -21372,7 +21396,7 @@ ${pad}}`;
         ].filter(Boolean).join(`
 `);
       }
-      const iter = n.step && n.iterable?.type === "RangeOp" ? `spork_range_stepped(&${emitExpr(n.iterable.from, ctx, depth)}, &${emitExpr(n.iterable.to, ctx, depth)}, &${emitExpr(n.step, ctx, depth)}, ${n.iterable.op === ".."})` : emitExpr(n.iterable, ctx, depth);
+      const iter = n.step && n.iterable?.type === "RangeOp" ? `spork_range_stepped(&${emitExpr(n.iterable.from, ctx, depth)}, &${emitExpr(n.iterable.to, ctx, depth)}, &${emitExpr(n.step, ctx, depth)}, ${n.iterable.op === "..="})` : emitExpr(n.iterable, ctx, depth);
       const alreadyHoisted = ctx.isDeclared(n.var);
       if (!alreadyHoisted)
         ctx.declare(n.var);
@@ -21432,7 +21456,7 @@ ${pad}}`;
       for (const when of n.whens ?? []) {
         const conds = when.ranges.map((r) => {
           const rn = r;
-          if (rn.type === "RangeLiteral" || rn.op === ".." || rn.op === "...") {
+          if (rn.type === "RangeLiteral" || rn.op === "..=" || rn.op === ".." || rn.op === "...") {
             return `spork_truthy(&spork_include_q(&${emitExpr(r, ctx, depth)}, &${tmp}))`;
           }
           return `spork_eq(&${tmp}, &${emitExpr(r, ctx, depth)})`;
@@ -21832,7 +21856,7 @@ function emitExpr(node, ctx, depth = 0) {
     case "RangeOp": {
       const from = emitExpr(n.from, ctx, depth);
       const to = emitExpr(n.to, ctx, depth);
-      const incl = n.op === "..." ? "false" : "true";
+      const incl = n.op === "..=" ? "true" : "false";
       return `spork_range(&${from}, &${to}, ${incl})`;
     }
     case "Pipe": {
